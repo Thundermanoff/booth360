@@ -1,0 +1,66 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+button, select, input { font: inherit; }
+[hidden] { display: none !important; }
+
+#cam { position: absolute; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+#stage { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+
+#hud { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 10px; align-items: center;
+  padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: linear-gradient(#000a, #0000); }
+.pill { padding: 6px 14px; border-radius: 999px; background: #333c; font-weight: 600; white-space: nowrap; }
+.pill.armed { background: #0a7d3c; }
+.pill.rec { background: #d11; animation: blink 1s infinite; }
+.pill.cool { background: #8a6d00; }
+@keyframes blink { 50% { opacity: .55; } }
+
+#meter { position: relative; flex: 1; height: 22px; border-radius: 11px; background: #fff2; overflow: hidden; }
+#meterFill { position: absolute; inset: 0 auto 0 0; width: 0; background: #2d9cff; transition: width .1s; }
+#meterStart { position: absolute; top: 0; bottom: 0; width: 3px; background: #fff; }
+#meterVal { position: absolute; right: 8px; top: 1px; font-size: 13px; font-weight: 600; text-shadow: 0 0 3px #000; }
+
+#controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: center; align-items: center;
+  padding: 12px 10px calc(env(safe-area-inset-bottom) + 14px); background: linear-gradient(#0000, #000b); }
+.ctl, .primary, .danger { border: 0; border-radius: 14px; padding: 12px 14px; color: #fff; background: #ffffff26; backdrop-filter: blur(8px); }
+.primary { background: #2d9cff; font-weight: 700; }
+.danger { background: #c0262d; }
+.arm { min-width: 96px; padding: 16px 20px; font-size: 18px; }
+.arm.on { background: #0a7d3c; }
+.rec { color: #ff5a5a; }
+.rec.on { background: #d11; color: #fff; }
+.big { padding: 16px 32px; font-size: 20px; }
+
+.overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #000e; z-index: 20; }
+.splash-card { max-width: 380px; padding: 24px; text-align: center; }
+.splash-card h1 { font-size: 40px; margin: 0 0 8px; }
+.hint { color: #bbb; font-size: 14px; }
+.err { color: #ff6b6b; font-size: 14px; min-height: 1em; }
+
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80%; overflow-y: auto; z-index: 15;
+  background: #1c1c1e; border-radius: 20px 20px 0 0; padding: 16px 18px calc(env(safe-area-inset-bottom) + 20px); }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; }
+.sheet-head h2 { margin: 0; font-size: 20px; }
+.close { border: 0; background: none; color: #2d9cff; font-weight: 600; font-size: 17px; }
+.sheet label { display: block; margin: 12px 0; color: #ddd; }
+.sheet select, .sheet input[type=range] { display: block; width: 100%; margin-top: 6px; }
+.sheet select { padding: 10px; border-radius: 10px; border: 0; background: #2c2c2e; color: #fff; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.v { float: right; color: #2d9cff; font-weight: 600; }
+.filebtn { display: inline-block; cursor: pointer; }
+.filebtn input { display: none; }
+
+#gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.item { background: #2c2c2e; border-radius: 12px; overflow: hidden; }
+.item video { width: 100%; aspect-ratio: 9/16; object-fit: cover; display: block; background: #000; }
+.item .meta { font-size: 12px; color: #aaa; padding: 6px 8px 0; }
+.item .acts { display: flex; gap: 6px; padding: 6px 8px 8px; }
+.item .acts button { flex: 1; border: 0; border-radius: 8px; padding: 8px 4px; color: #fff; background: #3a3a3c; font-size: 13px; }
+
+#preview { flex-direction: column; gap: 14px; padding: 20px; }
+#previewVideo { max-width: 100%; max-height: 75%; border-radius: 12px; background: #000; }
+.preview-actions { display: flex; gap: 12px; }
+
+#toast { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 60px); transform: translateX(-50%);
+  padding: 10px 16px; border-radius: 12px; background: #000c; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 30; }
+#toast.show { opacity: 1; }

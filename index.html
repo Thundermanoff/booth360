@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Booth360">
+<meta name="theme-color" content="#000000">
+<title>Booth360</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Camera feed (hidden; drawn into the canvas together with the frame) -->
+  <video id="cam" playsinline muted autoplay></video>
+
+  <!-- What you see is exactly what gets recorded -->
+  <canvas id="stage" width="1080" height="1920"></canvas>
+
+  <!-- Start screen: iOS needs a tap before camera + motion permissions -->
+  <section id="splash" class="overlay">
+    <div class="splash-card">
+      <h1>Booth360</h1>
+      <p>Records automatically when the arm starts spinning and stops when it stops. Your frame is added on top of every video.</p>
+      <button id="btnStart" class="primary big">Start booth</button>
+      <p id="splashErr" class="err"></p>
+      <p class="hint">Allow <b>Camera</b> and <b>Motion &amp; Orientation</b> when asked.</p>
+    </div>
+  </section>
+
+  <header id="hud">
+    <div id="status" class="pill">Idle</div>
+    <div id="meter" title="Rotation speed">
+      <div id="meterFill"></div>
+      <div id="meterStart"></div>
+      <span id="meterVal">0°/s</span>
+    </div>
+  </header>
+
+  <div id="toast"></div>
+
+  <footer id="controls">
+    <button id="btnFrame" class="ctl">Frame</button>
+    <button id="btnArm" class="primary arm">Arm</button>
+    <button id="btnRec" class="ctl rec">● Rec</button>
+    <button id="btnGallery" class="ctl">Videos <span id="count"></span></button>
+    <button id="btnSettings" class="ctl">⚙︎</button>
+  </footer>
+
+  <!-- Frame sheet -->
+  <section id="sheetFrame" class="sheet" hidden>
+    <div class="sheet-head"><h2>Frame overlay</h2><button class="close">Done</button></div>
+    <p class="hint">Upload a PNG with a transparent middle. Best size: <b>1080 × 1920</b> (portrait). It is drawn on top of the whole video.</p>
+    <label class="primary filebtn">Upload image<input id="frameFile" type="file" accept="image/png,image/webp,image/*"></label>
+    <div class="row">
+      <label>Fit
+        <select id="frameFit">
+          <option value="stretch">Fill whole video</option>
+          <option value="contain">Fit inside (keep shape)</option>
+          <option value="bottom">Bottom banner</option>
+          <option value="top">Top banner</option>
+        </select>
+      </label>
+      <label>Opacity <input id="frameOpacity" type="range" min="10" max="100" value="100"></label>
+    </div>
+    <p id="frameWarn" class="err"></p>
+    <button id="frameRemove" class="danger">Remove frame</button>
+  </section>
+
+  <!-- Settings sheet -->
+  <section id="sheetSettings" class="sheet" hidden>
+    <div class="sheet-head"><h2>Settings</h2><button class="close">Done</button></div>
+    <div class="grid">
+      <label>Camera
+        <select id="setCamera"><option value="environment">Back (best quality)</option><option value="user">Front</option></select>
+      </label>
+      <label>Record sound <select id="setAudio"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label>Start when spin is over <span class="v" id="vStart"></span>
+        <input id="setStart" type="range" min="10" max="120" step="5">
+      </label>
+      <label>Stop when spin drops under <span class="v" id="vStop"></span>
+        <input id="setStop" type="range" min="5" max="80" step="5">
+      </label>
+      <label>Stop recording
+        <select id="setMode"><option value="spin">When the arm stops</option><option value="timer">After a fixed time</option></select>
+      </label>
+      <label>Fixed time / safety limit <span class="v" id="vMax"></span>
+        <input id="setMax" type="range" min="5" max="60" step="1">
+      </label>
+      <label>After recording
+        <select id="setAfter"><option value="rearm">Save and re-arm automatically</option><option value="preview">Show the video, wait for me</option></select>
+      </label>
+    </div>
+    <p class="hint">Watch the speed bar at the top while the arm spins. Set “Start” a bit below that number. The white tick on the bar is your start level.</p>
+  </section>
+
+  <!-- Gallery sheet -->
+  <section id="sheetGallery" class="sheet" hidden>
+    <div class="sheet-head"><h2>Videos</h2><button class="close">Done</button></div>
+    <p class="hint">Videos stay on this phone. Tap <b>Share</b> to save to Photos, AirDrop or send.</p>
+    <div id="gallery"></div>
+  </section>
+
+  <!-- Preview after a recording -->
+  <section id="preview" class="overlay" hidden>
+    <video id="previewVideo" playsinline loop controls></video>
+    <div class="preview-actions">
+      <button id="pvShare" class="primary">Share / Save</button>
+      <button id="pvNext" class="ctl">Next guest</button>
+    </div>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>

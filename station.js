@@ -4,6 +4,9 @@
  * The phone announces each uploaded video on an ntfy.sh topic; this page listens and shows it. */
 {
   const $ = (s) => document.querySelector(s);
+  // Scanning the pairing QR in a tab that already shows this page only changes the # part,
+  // which Safari treats as a jump within the page; reload so the new pairing is read.
+  addEventListener('hashchange', () => location.reload());
   const CLOUD_RE = /^[a-z0-9_-]{1,64}$/i, ID_RE = /^[A-Za-z0-9_\-/]{1,200}$/;
   const BACK_TO_LATEST_MS = 45_000;
 

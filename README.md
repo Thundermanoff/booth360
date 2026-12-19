@@ -25,8 +25,9 @@ Each recording uploads by itself to **Cloudinary** (video storage). The QR code 
 2. On the dashboard, copy your **Cloud name**.
 3. Settings (gear) → **Upload** → **Upload presets** → **Add upload preset**:
    - Signing mode: **Unsigned**
-   - Folder: `booth360` (optional)
+   - Folder: leave **empty**. The app files each video into a folder per event, e.g. `booth360/2026-12-19_0802_breakfast`.
    - Save, and copy the **preset name**.
+4. So the iPad can list **all** past events (not only the ones it saw live): Settings → **Security** → *Restricted media types* → untick **Resource list** → Save.
 
    Anyone who knows an unsigned preset name can upload to it. In the preset, limit allowed formats to `mp4, webm` and set a maximum file size (e.g. 100 MB).
 
@@ -54,3 +55,12 @@ An iPad next to the booth shows each new video, a big QR code, an email box and 
 4. After changing the event name or EmailJS settings, pair again.
 
 The phone tells the iPad about each uploaded video through **ntfy.sh**, a free public notification relay (no account needed), on a random private channel name. The notice contains only the public download link details: no video, no emails. **New pairing code** on the phone switches to a fresh channel.
+
+## Events (one folder per event)
+
+On the phone: ⚙︎ → Sharing → type the **Event subject** (e.g. *Breakfast*) and tap **Start new event**. Every video after that belongs to that event:
+- in Cloudinary it goes into its own folder named with the date, time and subject;
+- on the phone, **Videos** is grouped by event;
+- on the iPad, the current event shows by default and **All events** lists every event (subject, date and time, number of videos). Tap one to browse its videos, each with its QR code and email box. After 45 seconds without a touch the iPad returns to the newest video.
+
+Pair the iPad again after changing EmailJS settings. A new event does not need re-pairing.

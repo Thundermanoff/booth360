@@ -83,3 +83,6 @@ button, select, input { font: inherit; }
 #preview { background: #000; overflow-y: auto; justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 16px); }
 #previewVideo { max-height: 42vh; }
 .station-link { display: inline-block; text-decoration: none; margin-bottom: 6px; }
+.evgroup { grid-column: 1 / -1; display: flex; flex-direction: column; padding: 10px 2px 2px; border-top: 1px solid #333; }
+.evgroup:first-child { border-top: 0; }
+.evgroup span { color: #aaa; font-size: 13px; }

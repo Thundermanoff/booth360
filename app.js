@@ -9,7 +9,8 @@ const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
 const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm',
   frameFit: 'stretch', frameOpacity: 100,
-  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', stationTopic: '' };
+  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', stationTopic: '',
+  eventId: '', eventStarted: 0 };
 const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigger
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
 const REARM_QUIET_MS = 1500; // arm must be still this long before re-arming
@@ -210,7 +211,9 @@ async function finishRecording() {
   const type = (s.recorder.mimeType || s.recMime || 'video/mp4').split(';')[0];
   const blob = new Blob(s.chunks, { type });
   const dur = (performance.now() - s.recStart) / 1000;
+  ensureEvent();
   const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur, event: settings.eventName,
+    eventId: settings.eventId, eventStarted: settings.eventStarted,
     upload: 'pending', tries: 0, emails: [] };
   try { await videoPut(v); } catch (err) { toast('Could not save video: ' + err.message, 4000); }
   s.lastVideo = v;
@@ -260,7 +263,18 @@ async function renderGallery() {
   g.innerHTML = '';
   const vids = (await videosAll()).sort((a, b) => b.id - a.id);
   if (!vids.length) { g.innerHTML = '<p class="hint">No videos yet.</p>'; return; }
+  let lastGroup = null;
   for (const v of vids) {
+    const group = v.eventId || 'old:' + (v.event || '') + ':' + new Date(v.id).toDateString();
+    if (group !== lastGroup) {
+      lastGroup = group;
+      const n = vids.filter((x) => (x.eventId || 'old:' + (x.event || '') + ':' + new Date(x.id).toDateString()) === group).length;
+      const h = document.createElement('div'); h.className = 'evgroup';
+      const b = document.createElement('b'); b.textContent = v.event || 'No event name';
+      const sp = document.createElement('span');
+      sp.textContent = fmtWhen(v.eventStarted || v.id) + ' · ' + n + (n === 1 ? ' video' : ' videos');
+      h.append(b, sp); g.appendChild(h);
+    }
     const el = document.createElement('div'); el.className = 'item'; el.dataset.id = v.id;
     el.innerHTML = `<video playsinline muted preload="metadata"></video>
       <div class="meta">${new Date(v.created).toLocaleTimeString()} · ${Math.round(v.dur || 0)}s <span class="badge"></span></div>
@@ -276,6 +290,43 @@ async function renderGallery() {
     };
     g.appendChild(el);
   }
+}
+
+/* ---------- events: each event (subject + start time) is its own folder ---------- */
+const fmtWhen = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function makeEventId(name, ms) {
+  const d = new Date(ms), p = (n) => String(n).padStart(2, '0');
+  const slug = String(name).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'event';
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}_${slug}`;
+}
+function startEvent(name) {
+  if (name === settings.eventName && Date.now() - settings.eventStarted < 3000) return; // typing + button = one event
+  settings.eventName = name;
+  settings.eventStarted = Date.now();
+  settings.eventId = makeEventId(name, settings.eventStarted);
+  saveSettings(); showEvent();
+  $('#set_eventName').value = name;
+  toast('New event started: ' + name);
+  announceEvent();
+}
+// Older setups have an event name but no event folder yet: give them one.
+function ensureEvent() {
+  if (!settings.eventId) {
+    settings.eventStarted = settings.eventStarted || Date.now();
+    settings.eventId = makeEventId(settings.eventName || 'event', settings.eventStarted);
+    saveSettings(); showEvent();
+  }
+}
+function showEvent() {
+  const el = $('#eventNow'); if (!el) return;
+  el.textContent = settings.eventId ? `Current event: ${settings.eventName || 'Event'} · started ${fmtWhen(settings.eventStarted)}` : 'No event started yet.';
+}
+async function announceEvent() { // lets the iPad open the new (empty) event folder right away
+  if (!settings.stationTopic) return;
+  try {
+    await fetch('https://ntfy.sh/' + encodeURIComponent(settings.stationTopic), { method: 'POST',
+      body: JSON.stringify({ t: 'booth360-event', ev: settings.eventId, e: settings.eventName, es: settings.eventStarted }) });
+  } catch (_) { /* the iPad will see the event with its first video */ }
 }
 
 /* ---------- sharing: upload to Cloudinary, QR code, email via EmailJS ----------
@@ -331,7 +382,13 @@ async function uploadVideo(v) {
   const fd = new FormData();
   fd.append('file', v.blob, `booth360-${v.id}.${ext(v.type)}`);
   fd.append('upload_preset', settings.uploadPreset);
-  fd.append('tags', ['booth360', tagify(v.event || '')].filter(Boolean).join(','));
+  fd.append('tags', ['booth360', v.eventId ? 'ev_' + v.eventId : tagify(v.event || '')].filter(Boolean).join(','));
+  if (v.eventId) {
+    // One Cloudinary folder per event, named "date_time_subject", e.g. booth360/2026-12-19_1402_breakfast
+    fd.append('folder', 'booth360/' + v.eventId);
+    const clean = (x) => String(x || '').replace(/[|=]/g, ' ').slice(0, 80);
+    fd.append('context', `event=${clean(v.event)}|eventId=${v.eventId}|started=${v.eventStarted || ''}`);
+  }
   let result = {};
   try {
     const r = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(settings.cloudName)}/video/upload`, { method: 'POST', body: fd });
@@ -376,7 +433,7 @@ async function publishToStation(v) {
   try {
     const r = await fetch('https://ntfy.sh/' + encodeURIComponent(settings.stationTopic), {
       method: 'POST',
-      body: JSON.stringify({ t: 'booth360', c: v.cloud, id: v.publicId, e: v.event || '', at: v.id }),
+      body: JSON.stringify({ t: 'booth360', c: v.cloud, id: v.publicId, e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 }),
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     await patchVideo(v.id, (r2) => { r2.stationSent = true; });
@@ -393,7 +450,7 @@ function newStationTopic() {
 }
 function stationCfg() {
   if (!settings.stationTopic) newStationTopic();
-  return { topic: settings.stationTopic, e: settings.eventName, s: settings.ejsService, t: settings.ejsTemplate, k: settings.ejsKey };
+  return { topic: settings.stationTopic, c: settings.cloudName, e: settings.eventName, s: settings.ejsService, t: settings.ejsTemplate, k: settings.ejsKey };
 }
 function stationLink() {
   const cfg = stationCfg();
@@ -540,7 +597,15 @@ function bindSettings() {
   bind('#setAfter', 'after');
   bind('#frameFit', 'frameFit');
   bind('#frameOpacity', 'frameOpacity', Number);
-  ['eventName', 'cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].forEach((k) => bind('#set_' + k, k, (x) => x.trim()));
+  ['cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].forEach((k) => bind('#set_' + k, k, (x) => x.trim()));
+  // Event: typing a new subject (or tapping "Start new event") opens a new event folder.
+  $('#set_eventName').value = settings.eventName;
+  $('#set_eventName').addEventListener('change', () => {
+    const name = $('#set_eventName').value.trim();
+    if (name && name !== settings.eventName) startEvent(name);
+  });
+  $('#btnNewEvent').onclick = () => startEvent($('#set_eventName').value.trim() || settings.eventName || 'Event');
+  showEvent();
 }
 async function onSettingChange(key) {
   if ((key === 'camera' || key === 'audio') && s.stream && s.phase !== 'recording') {

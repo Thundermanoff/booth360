@@ -36,7 +36,7 @@
         if (d.event !== 'message') return;
         const c = JSON.parse(d.message);
         if (!validCfg(c)) return;
-        localStorage.setItem('booth360.station', JSON.stringify({ topic: c.topic, e: c.e || '', s: c.s || '', t: c.t || '', k: c.k || '' }));
+        localStorage.setItem('booth360.station', JSON.stringify({ topic: c.topic, c: c.c || '', e: c.e || '', s: c.s || '', t: c.t || '', k: c.k || '' }));
         sessionStorage.removeItem('booth360.pairCode');
         es.close();
         location.replace(location.pathname); // reload, paired
@@ -52,12 +52,11 @@
   $('#app').hidden = false;
   if (cfg.e) $('#event').textContent = cfg.e;
 
-  // --- videos ---
-  const videos = new Map(); // id -> {c, id, e, at}
-  let current = null, lastTouch = 0;
-  const cache = JSON.parse(localStorage.getItem('booth360.station.videos') || '[]');
-  const today = Date.now() - 24 * 3600e3;
-  cache.filter((v) => v.at > today).forEach((v) => videos.set(v.id, v));
+  // --- videos, grouped into events (subject + start time) ---
+  // video: {c, id, e: event name, at: recorded ms, ev: event id, es: event start ms}
+  const videos = new Map();
+  let current = null, currentEvent = null, lastTouch = 0;
+  JSON.parse(localStorage.getItem('booth360.station.videos') || '[]').forEach((v) => videos.set(v.id, v));
 
   const base = (v) => 'https://res.cloudinary.com/' + v.c + '/video/upload/';
   const shareUrl = (v) => {
@@ -66,18 +65,57 @@
     if (v.e) u.searchParams.set('e', v.e);
     return u.href;
   };
+  const dayKey = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+  // Videos recorded before events existed are grouped by their event name and day.
+  const eventKey = (v) => v.ev || 'old:' + (v.e || 'Videos') + ':' + dayKey(v.at);
+  const fmtWhen = (ms) => new Date(ms).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const sorted = () => [...videos.values()].sort((a, b) => b.at - a.at);
 
-  function addVideo(v, live) {
-    if (!v || !CLOUD_RE.test(v.c || '') || !ID_RE.test(v.id || '') || String(v.id).includes('..')) return;
-    v = { c: v.c, id: v.id, e: String(v.e || '').slice(0, 80), at: Number(v.at) || Date.now() };
-    const isNew = !videos.has(v.id);
+  function events() {
+    const map = new Map();
+    for (const v of videos.values()) {
+      const k = eventKey(v);
+      const ev = map.get(k) || { key: k, name: v.e || 'Videos', started: v.es || v.at, latest: v, count: 0 };
+      ev.count++;
+      if (v.at > ev.latest.at) ev.latest = v;
+      if (!v.es && v.at < ev.started) ev.started = v.at;
+      map.set(k, ev);
+    }
+    if (pendingEvent && !map.has(pendingEvent.key)) map.set(pendingEvent.key, { ...pendingEvent, count: 0, latest: null });
+    return [...map.values()].sort((a, b) => b.started - a.started);
+  }
+  let pendingEvent = null; // an event started on the phone that has no videos yet
+
+  function save() { localStorage.setItem('booth360.station.videos', JSON.stringify(sorted().slice(0, 1000))); }
+
+  function addVideo(raw, live, bulk) {
+    if (!raw || !CLOUD_RE.test(raw.c || '') || !ID_RE.test(raw.id || '') || String(raw.id).includes('..')) return;
+    const old = videos.get(raw.id);
+    const v = {
+      c: raw.c, id: raw.id, e: String(raw.e || (old && old.e) || '').slice(0, 80),
+      at: (old && old.at) || Number(raw.at) || Date.now(),
+      ev: /^[A-Za-z0-9_-]{1,80}$/.test(raw.ev || '') ? raw.ev : (old && old.ev) || undefined,
+      es: Number(raw.es) || (old && old.es) || undefined,
+    };
     videos.set(v.id, v);
-    localStorage.setItem('booth360.station.videos', JSON.stringify(sorted().slice(0, 200)));
-    renderStrip();
+    if (bulk) return;
+    save();
     // A new video takes over the screen, unless a guest is busy typing their email right now.
     const typing = document.activeElement === $('#email') && Date.now() - lastTouch < 20_000;
-    if (!current || (isNew && live && !typing) || (!live && v.at > current.at && Date.now() - lastTouch > BACK_TO_LATEST_MS)) select(v, live);
+    if (!current || (!old && live && !typing)) { openEvent(eventKey(v), v, live); return; }
+    renderStrip();
+  }
+
+  function openEvent(key, video, fresh) {
+    currentEvent = key;
+    const ev = events().find((x) => x.key === key);
+    $('#event').textContent = ev ? ev.name : (cfg.e || '360 Booth');
+    $('#eventWhen').textContent = ev ? fmtWhen(ev.started) + (ev.count ? ' · ' + ev.count + (ev.count === 1 ? ' video' : ' videos') : '') : '';
+    const v = video || (ev && ev.latest);
+    if (v) select(v, fresh);
+    else { current = null; $('#idle').hidden = false; $('#playerBox').hidden = true; $('#panel').hidden = true; $('#vid').removeAttribute('src'); }
+    renderStrip();
+    $('#eventsSheet').hidden = true;
   }
 
   function drawQR(canvas, text) {
@@ -99,20 +137,20 @@
     if (fresh) setTimeout(() => vid.classList.remove('fresh'), 4000);
     drawQR($('#qr'), shareUrl(v));
     $('#email').value = ''; setMsg('');
-    if (v.e) $('#event').textContent = v.e;
     renderStrip();
   }
 
+  const thumb = (v) => base(v) + 'so_2,w_200,h_356,c_fill/' + v.id + '.jpg';
   function renderStrip() {
     const strip = $('#strip');
     strip.textContent = '';
-    for (const v of sorted().slice(0, 40)) {
+    const list = sorted().filter((v) => eventKey(v) === currentEvent);
+    for (const v of list) {
       const b = document.createElement('button');
       b.type = 'button';
       if (current && current.id === v.id) b.className = 'sel';
       const img = document.createElement('img');
-      img.loading = 'lazy'; img.alt = '';
-      img.src = base(v) + 'so_2,w_200,h_356,c_fill/' + v.id + '.jpg';
+      img.loading = 'lazy'; img.alt = ''; img.src = thumb(v);
       const t = document.createElement('span'); t.className = 't';
       t.textContent = new Date(v.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       b.append(img, t);
@@ -121,11 +159,61 @@
     }
   }
 
+  // --- "All events": one folder per event, newest first ---
+  function renderEvents() {
+    const box = $('#eventsList');
+    box.textContent = '';
+    const evs = events();
+    if (!evs.length) { box.textContent = 'No videos yet.'; return; }
+    for (const ev of evs) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'evcard' + (ev.key === currentEvent ? ' sel' : '');
+      const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
+      if (ev.latest) img.src = thumb(ev.latest); else img.className = 'empty';
+      const txt = document.createElement('span'); txt.className = 'evtxt';
+      const n = document.createElement('b'); n.textContent = ev.name;
+      const w = document.createElement('span'); w.textContent = fmtWhen(ev.started);
+      const c = document.createElement('span'); c.textContent = ev.count + (ev.count === 1 ? ' video' : ' videos');
+      txt.append(n, w, c);
+      b.append(img, txt);
+      b.onclick = () => { lastTouch = Date.now(); openEvent(ev.key, null, false); };
+      box.appendChild(b);
+    }
+  }
+  $('#btnEvents').onclick = () => { renderEvents(); $('#eventsSheet').hidden = false; refreshFromCloud(); };
+  $('#eventsClose').onclick = () => { $('#eventsSheet').hidden = true; };
+
+  // --- older videos from Cloudinary's list of everything tagged "booth360" ---
+  // Needs "Resource list" allowed in Cloudinary (Settings → Security); otherwise only what this iPad has seen.
+  let cloudBusy = false;
+  async function refreshFromCloud() {
+    const cloud = cfg.c || (sorted()[0] && sorted()[0].c);
+    if (!cloud || !CLOUD_RE.test(cloud) || cloudBusy) return;
+    cloudBusy = true;
+    try {
+      const r = await fetch('https://res.cloudinary.com/' + cloud + '/video/list/booth360.json?t=' + Math.floor(Date.now() / 60000));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      for (const x of j.resources || []) {
+        const ctx = (x.context && (x.context.custom || x.context)) || {};
+        addVideo({ c: cloud, id: x.public_id, e: ctx.event, ev: ctx.eventId, es: ctx.started, at: Date.parse(x.created_at) }, false, true);
+      }
+      save();
+      $('#eventsHint').textContent = '';
+      if (!$('#eventsSheet').hidden) renderEvents();
+      if (!current) { const ev = events()[0]; if (ev) openEvent(ev.key, null, false); } else renderStrip();
+    } catch (e) {
+      $('#eventsHint').textContent = 'Showing the events this iPad has seen. To list every older event too, allow “Resource list” in Cloudinary (Settings → Security).';
+    } finally { cloudBusy = false; }
+  }
+  setInterval(refreshFromCloud, 120_000);
+
   // Wander back to the newest video when nobody has touched the screen for a while.
   ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => { lastTouch = Date.now(); }, true));
   setInterval(() => {
     const latest = sorted()[0];
-    if (latest && current && current.id !== latest.id && Date.now() - lastTouch > BACK_TO_LATEST_MS) select(latest, false);
+    const idle = Date.now() - lastTouch > BACK_TO_LATEST_MS;
+    if (idle && latest && current && current.id !== latest.id) { $('#eventsSheet').hidden = true; openEvent(eventKey(latest), latest, false); }
     if (Date.now() - lastTouch > 60_000 && $('#email').value) { $('#email').value = ''; setMsg(''); } // privacy
   }, 5000);
 
@@ -162,25 +250,33 @@
     const es = new EventSource('https://ntfy.sh/' + cfg.topic + '/sse?since=12h');
     let opened = false;
     let pingUntil = 0;
+    const seen = new Set(); // ntfy replays recent messages after every reconnect: handle each once
     const setConn = (cls, text) => { if (Date.now() < pingUntil) return; $('#conn').className = cls; $('#conn').textContent = text; };
     es.onopen = () => { opened = true; setConn('live', 'Live'); };
     es.onerror = () => setConn('down', 'Reconnecting…');
     es.onmessage = (m) => {
       try {
         const d = JSON.parse(m.data);
-        if (d.event !== 'message') return;
+        if (d.event !== 'message' || seen.has(d.id)) return;
+        seen.add(d.id);
         const v = JSON.parse(d.message);
         if (v && v.t === 'booth360-ping' && Date.now() / 1000 - (d.time || 0) < 60) {
           pingUntil = 0; setConn('live ping', 'Connected to the booth phone ✓'); pingUntil = Date.now() + 8000;
           clearTimeout(es.pingT); es.pingT = setTimeout(() => { pingUntil = 0; setConn(es.readyState === 1 ? 'live' : 'down', es.readyState === 1 ? 'Live' : 'Reconnecting…'); }, 8000);
         }
         if (v && v.t === 'booth360') addVideo(v, opened && Date.now() / 1000 - (d.time || 0) < 120);
+        // The phone started a new event: show its (still empty) folder right away.
+        if (v && v.t === 'booth360-event' && /^[A-Za-z0-9_-]{1,80}$/.test(v.ev || '') && Date.now() / 1000 - (d.time || 0) < 120) {
+          pendingEvent = { key: v.ev, name: String(v.e || 'Event').slice(0, 80), started: Number(v.es) || Date.now() };
+          if (!(document.activeElement === $('#email'))) openEvent(v.ev, null, false);
+        }
       } catch (_) { /* ignore anything that isn't ours */ }
     };
   }
   connect();
   const first = sorted()[0];
-  if (first) select(first, false);
+  if (first) openEvent(eventKey(first), first, false);
+  refreshFromCloud();
   if ('wakeLock' in navigator) {
     const lock = () => navigator.wakeLock.request('screen').catch(() => {});
     lock(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && lock());

@@ -23,6 +23,22 @@
   header { display: flex; justify-content: space-between; align-items: center; }
   header h1 { margin: 0; font-size: 28px; }
   #conn { font-size: 14px; color: #aaa; }
+  #eventWhen { color: #aaa; font-size: 15px; margin-top: 2px; }
+  .hright { display: flex; align-items: center; gap: 16px; }
+  #btnEvents, #eventsClose { border: 0; border-radius: 12px; padding: 12px 18px; background: #ffffff1f; color: #fff; font-weight: 600; }
+  #eventsSheet { position: fixed; inset: 0; z-index: 10; background: #07070a; overflow-y: auto;
+    padding: calc(env(safe-area-inset-top) + 18px) calc(env(safe-area-inset-right) + 22px) calc(env(safe-area-inset-bottom) + 22px) calc(env(safe-area-inset-left) + 22px); }
+  .evhead { display: flex; justify-content: space-between; align-items: center; }
+  .evhead h2 { margin: 0; font-size: 30px; }
+  #eventsHint { color: #aaa; font-size: 15px; min-height: 1em; }
+  #eventsList { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+  .evcard { display: flex; gap: 14px; align-items: center; text-align: left; padding: 10px; border-radius: 16px; border: 3px solid transparent; background: #1a1a20; color: #fff; }
+  .evcard.sel { border-color: #2d9cff; }
+  .evcard img { width: 72px; aspect-ratio: 9/16; object-fit: cover; border-radius: 10px; background: #000; flex: none; }
+  .evcard img.empty { visibility: hidden; }
+  .evtxt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .evtxt b { font-size: 20px; overflow-wrap: anywhere; }
+  .evtxt span { color: #aaa; font-size: 15px; }
   #conn.ping { font-size: 24px; font-weight: 700; color: #29c46b; }
   #conn.live::before { content: '● '; color: #29c46b; }
   #conn.down::before { content: '● '; color: #ff6b6b; }
@@ -65,7 +81,10 @@
     <p id="pairStatus" class="small">Connecting…</p>
   </div>
   <div id="app" hidden>
-    <header><h1 id="event">360 Booth</h1><span id="conn">Connecting…</span></header>
+    <header>
+      <div><h1 id="event">360 Booth</h1><div id="eventWhen"></div></div>
+      <div class="hright"><button id="btnEvents" type="button">All events</button><span id="conn">Connecting…</span></div>
+    </header>
     <main>
       <div class="idle" id="idle"><h2>Step on and spin!</h2><p>Your video will appear here a few seconds after the ride.</p></div>
       <div class="player" id="playerBox" hidden><video id="vid" playsinline autoplay loop muted></video></div>
@@ -83,6 +102,11 @@
     </main>
     <div id="strip"></div>
   </div>
+  <section id="eventsSheet" hidden>
+    <div class="evhead"><h2>All events</h2><button id="eventsClose" type="button">Close</button></div>
+    <p id="eventsHint"></p>
+    <div id="eventsList"></div>
+  </section>
   <script src="qrcode.js"></script>
   <script src="station.js"></script>
 </body>

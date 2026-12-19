@@ -2,7 +2,7 @@
 /* Booth360 share station (iPad).
  * Paired with the booth phone through a QR code that carries the settings in the URL hash.
  * The phone announces each uploaded video on an ntfy.sh topic; this page listens and shows it. */
-{
+(() => {
   const $ = (s) => document.querySelector(s);
   // Scanning the pairing QR in a tab that already shows this page only changes the # part,
   // which Safari treats as a jump within the page; reload so the new pairing is read.
@@ -14,11 +14,41 @@
   function decode(h) {
     try { return JSON.parse(decodeURIComponent(escape(atob(h.replace(/-/g, '+').replace(/_/g, '/'))))); } catch (_) { return null; }
   }
+  function validCfg(c) { return !!c && /^[A-Za-z0-9_-]{8,64}$/.test(c.topic || ''); }
+
+  // Pairing without the camera (works inside the home-screen app, which has its own storage):
+  // show a 6-digit code, listen on a short-lived ntfy topic, and let the phone send the settings there.
+  function startCodePairing() {
+    $('#unpaired').hidden = false;
+    let code = sessionStorage.getItem('booth360.pairCode');
+    if (!/^\d{6}$/.test(code || '')) {
+      const a = new Uint32Array(1); crypto.getRandomValues(a);
+      code = String(a[0] % 1e6).padStart(6, '0');
+      sessionStorage.setItem('booth360.pairCode', code);
+    }
+    $('#pairCode').textContent = code.slice(0, 3) + ' ' + code.slice(3);
+    const es = new EventSource('https://ntfy.sh/booth360-pair-' + code + '/sse');
+    es.onopen = () => { $('#pairStatus').textContent = 'Waiting for the phone…'; };
+    es.onerror = () => { $('#pairStatus').textContent = 'Connecting…'; };
+    es.onmessage = (m) => {
+      try {
+        const d = JSON.parse(m.data);
+        if (d.event !== 'message') return;
+        const c = JSON.parse(d.message);
+        if (!validCfg(c)) return;
+        localStorage.setItem('booth360.station', JSON.stringify({ topic: c.topic, e: c.e || '', s: c.s || '', t: c.t || '', k: c.k || '' }));
+        sessionStorage.removeItem('booth360.pairCode');
+        es.close();
+        location.replace(location.pathname); // reload, paired
+      } catch (_) { /* not a pairing message */ }
+    };
+  }
+
   const fromHash = new URLSearchParams(location.hash.slice(1)).get('p');
   let cfg = fromHash ? decode(fromHash) : null;
-  if (cfg && cfg.topic) localStorage.setItem('booth360.station', JSON.stringify(cfg));
+  if (validCfg(cfg)) localStorage.setItem('booth360.station', JSON.stringify(cfg));
   else cfg = JSON.parse(localStorage.getItem('booth360.station') || 'null');
-  if (!cfg || !/^[A-Za-z0-9_-]{8,64}$/.test(cfg.topic || '')) { $('#unpaired').hidden = false; throw new Error('not paired'); }
+  if (!validCfg(cfg)) { startCodePairing(); return; }
   $('#app').hidden = false;
   if (cfg.e) $('#event').textContent = cfg.e;
 
@@ -149,4 +179,4 @@
     const lock = () => navigator.wakeLock.request('screen').catch(() => {});
     lock(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && lock());
   }
-}
+})();

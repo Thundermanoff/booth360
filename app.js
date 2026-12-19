@@ -387,9 +387,12 @@ function newStationTopic() {
   settings.stationTopic = 'booth360-' + Array.from(a, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 24);
   saveSettings();
 }
-function stationLink() {
+function stationCfg() {
   if (!settings.stationTopic) newStationTopic();
-  const cfg = { topic: settings.stationTopic, e: settings.eventName, s: settings.ejsService, t: settings.ejsTemplate, k: settings.ejsKey };
+  return { topic: settings.stationTopic, e: settings.eventName, s: settings.ejsService, t: settings.ejsTemplate, k: settings.ejsKey };
+}
+function stationLink() {
+  const cfg = stationCfg();
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(cfg)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const u = new URL('station.html', location.href); u.search = ''; u.hash = 'p=' + b64;
   return u.href;
@@ -568,6 +571,17 @@ $('#btnRec').onclick = () => {
 $('#btnFrame').onclick = () => openSheet('sheetFrame');
 $('#btnSettings').onclick = () => openSheet('sheetSettings');
 $('#btnPairStation').onclick = openStationSheet;
+$('#pairForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const code = $('#pairCodeInput').value.replace(/\D/g, '');
+  if (code.length !== 6) { toast('Type the 6-digit code shown on the iPad'); return; }
+  try {
+    const r = await fetch('https://ntfy.sh/booth360-pair-' + code, { method: 'POST', body: JSON.stringify(stationCfg()) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    $('#pairCodeInput').value = ''; $('#pairCodeInput').blur();
+    toast('Sent ✓ The iPad should switch to the station screen now.', 4000);
+  } catch (err) { toast('Couldn’t reach the iPad: ' + err.message, 4000); }
+};
 $('#btnNewStation').onclick = () => {
   if (!confirm('Make a new pairing code? Any iPad paired before will stop getting videos until it scans the new code.')) return;
   newStationTopic(); openStationSheet();

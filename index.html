@@ -122,8 +122,13 @@
   <!-- Pair the iPad share station -->
   <section id="sheetStation" class="sheet" hidden>
     <div class="sheet-head"><h2>Pair an iPad</h2><button class="close">Done</button></div>
-    <p class="hint">Open the <b>Camera</b> app on the iPad, scan this code and open the link. Then on the iPad: Share → <b>Add to Home Screen</b>, and open it from there. Pair again after changing the event name or EmailJS settings.</p>
     <p id="stationWarn" class="err"></p>
+    <p class="hint"><b>Code shown on the iPad?</b> Type it here:</p>
+    <form id="pairForm" class="emailform" autocomplete="off">
+      <input id="pairCodeInput" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" placeholder="123 456">
+      <button class="primary" type="submit">Pair</button>
+    </form>
+    <p class="hint">Or open the iPad’s <b>Camera</b> app and scan this code. Pair again after changing the event name or EmailJS settings.</p>
     <canvas id="stationQR" class="qr"></canvas>
     <a id="stationLink" class="sharelink" target="_blank" rel="noopener"></a>
     <button id="btnNewStation" class="danger" type="button">New pairing code</button>

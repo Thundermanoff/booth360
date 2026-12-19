@@ -597,6 +597,9 @@ $('#frameRemove').onclick = async () => { await kvDel('frame'); s.frame = null; 
 $('#pvNext').onclick = closePreview;
 
 (async function init() {
+  // iPads are meant to be the share station, not the camera: offer that first.
+  const isIPad = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIPad) { $('#ipadChoice').hidden = false; $('#btnStart').className = 'ctl'; }
   bindSettings();
   setPhase('idle');
   try { await loadFrameBlob(await kvGet('frame')); } catch (_) {}

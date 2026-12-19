@@ -82,3 +82,4 @@ button, select, input { font: inherit; }
 .badge { float: right; }
 #preview { background: #000; overflow-y: auto; justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 16px); }
 #previewVideo { max-height: 42vh; }
+.station-link { display: inline-block; text-decoration: none; margin-bottom: 6px; }

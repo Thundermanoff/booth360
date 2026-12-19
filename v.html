@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Your 360 video</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #0b0b0f; color: #fff;
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 20px) 18px calc(env(safe-area-inset-bottom) + 28px); text-align: center; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: #aaa; margin: 0 0 16px; }
+  video { width: 100%; max-height: 66vh; border-radius: 16px; background: #000; }
+  .btns { display: grid; gap: 10px; margin-top: 16px; }
+  .btn { display: block; padding: 16px; border-radius: 14px; border: 0; font: inherit; font-weight: 700; text-decoration: none; color: #fff; background: #2d9cff; }
+  .btn.alt { background: #ffffff1f; font-weight: 600; }
+  .hint { color: #999; font-size: 14px; margin-top: 14px; }
+  .err { color: #ff6b6b; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Your 360 video</h1>
+  <p class="sub" id="sub">Thanks for stepping on the booth!</p>
+  <div id="content">
+    <video id="vid" playsinline controls loop autoplay muted></video>
+    <div class="btns">
+      <button class="btn" id="save">Save video</button>
+      <a class="btn alt" id="dl" rel="noopener">Download file</a>
+    </div>
+    <p class="hint">On iPhone: tap <b>Save video</b>, then <b>Save Video</b> in the menu to put it in Photos.</p>
+  </div>
+</main>
+<script>
+{
+  const q = new URLSearchParams(location.search);
+  const cloud = q.get('c') || '', id = q.get('id') || '', event = (q.get('e') || '').slice(0, 80);
+  const ok = /^[a-z0-9_-]{1,64}$/i.test(cloud) && /^[A-Za-z0-9_\-\/]{1,200}$/.test(id) && !id.includes('..');
+  if (event) { document.getElementById('sub').textContent = event; document.title = event + ' · 360 video'; }
+  if (!ok) {
+    document.getElementById('content').innerHTML = '<p class="err">This link is incomplete. Please scan the QR code again.</p>';
+  } else {
+    const base = 'https://res.cloudinary.com/' + cloud + '/video/upload/';
+    const src = base + id + '.mp4';
+    const name = 'booth360-' + id.split('/').pop() + '.mp4';
+    document.getElementById('vid').src = src;
+    document.getElementById('dl').href = base + 'fl_attachment/' + id + '.mp4';
+    const btn = document.getElementById('save');
+    // Fetch the file as soon as the page opens: iPhone only opens the share menu right after a tap.
+    const fileP = fetch(src).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      .then((b) => new File([b], name, { type: 'video/mp4' }));
+    fileP.catch(() => {});
+    btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = 'Preparing…';
+      try {
+        const file = await fileP;
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file] });
+        } else {
+          const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
+        }
+      } catch (e) {
+        if (e.name !== 'AbortError') location.href = document.getElementById('dl').href;
+      } finally {
+        btn.disabled = false; btn.textContent = 'Save video';
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

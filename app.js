@@ -8,7 +8,8 @@ const $ = (s) => document.querySelector(s);
 const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
 const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm',
-  frameFit: 'stretch', frameOpacity: 100 };
+  frameFit: 'stretch', frameOpacity: 100,
+  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '' };
 const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigger
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
 const REARM_QUIET_MS = 1500; // arm must be still this long before re-arming
@@ -24,6 +25,7 @@ const s = {
   aboveSince: 0, belowSince: 0,
   recorder: null, chunks: [], recStart: 0, recMime: '',
   wakeLock: null, lastVideo: null,
+  shareTargets: { preview: null, sheet: null }, // video ids whose share panel is on screen
 };
 
 /* ---------- storage (IndexedDB) ---------- */
@@ -47,6 +49,17 @@ const kvDel = (k) => store('kv', 'readwrite', (o) => o.delete(k));
 const videosAll = () => store('videos', 'readonly', (o) => o.getAll());
 const videoPut = (v) => store('videos', 'readwrite', (o) => o.put(v));
 const videoDel = (id) => store('videos', 'readwrite', (o) => o.delete(id));
+const videoGet = (id) => store('videos', 'readonly', (o) => o.get(id));
+// Read-modify-write in one transaction, so the uploader and the email form never overwrite each other.
+function patchVideo(id, fn) {
+  return dbp.then((db) => new Promise((res, rej) => {
+    const t = db.transaction('videos', 'readwrite'), o = t.objectStore('videos'); let rec;
+    const g = o.get(id);
+    g.onsuccess = () => { rec = g.result; if (rec) { fn(rec); o.put(rec); } };
+    t.oncomplete = () => { if (rec) onVideoChanged(rec); res(rec); };
+    t.onerror = () => rej(t.error);
+  }));
+}
 
 /* ---------- UI helpers ---------- */
 function toast(msg, ms = 2200) {
@@ -157,11 +170,11 @@ function tick() {
   s.belowSince = below ? (s.belowSince || now) : 0;
 
   if (s.phase === 'armed' && above && now - s.aboveSince >= START_HOLD_MS) {
-    startRecording();
+    startRecording(false);
   } else if (s.phase === 'recording') {
     const el = (now - s.recStart) / 1000;
     if (el >= settings.max) stopRecording();
-    else if (settings.mode === 'spin' && el > 1.5 && below && now - s.belowSince >= STOP_HOLD_MS) stopRecording();
+    else if (settings.mode === 'spin' && !s.manual && el > 1.5 && below && now - s.belowSince >= STOP_HOLD_MS) stopRecording();
   } else if (s.phase === 'cooldown' && below && now - s.belowSince >= REARM_QUIET_MS) {
     setPhase('armed');
   }
@@ -173,8 +186,9 @@ function pickMime() {
   const opts = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
   return opts.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
 }
-function startRecording() {
+function startRecording(manual) {
   if (s.phase === 'recording') return;
+  s.manual = !!manual; // manual recordings run until Stop (or the time limit), not until the arm stops
   const out = stage.captureStream(FPS);
   if (s.audioTrack) out.addTrack(s.audioTrack);
   s.recMime = pickMime();
@@ -196,12 +210,14 @@ async function finishRecording() {
   const type = (s.recorder.mimeType || s.recMime || 'video/mp4').split(';')[0];
   const blob = new Blob(s.chunks, { type });
   const dur = (performance.now() - s.recStart) / 1000;
-  const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur };
+  const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur, event: settings.eventName,
+    upload: 'pending', tries: 0, emails: [] };
   try { await videoPut(v); } catch (err) { toast('Could not save video: ' + err.message, 4000); }
   s.lastVideo = v;
   refreshCount();
   if (settings.after === 'preview') showPreview(v);
   else toast('Saved ✓ video #' + (await videosAll()).length);
+  processQueue();
 }
 
 function ext(type) { return type.includes('mp4') ? 'mp4' : 'webm'; }
@@ -222,8 +238,11 @@ function showPreview(v) {
   pv.src = URL.createObjectURL(v.blob);
   $('#preview').hidden = false;
   pv.play().catch(() => {});
+  s.shareTargets.preview = v.id;
+  renderShare($('#previewShare'), v.id);
 }
 function closePreview() {
+  s.shareTargets.preview = null;
   $('#preview').hidden = true;
   $('#previewVideo').pause();
   setPhase('cooldown');
@@ -241,20 +260,203 @@ async function renderGallery() {
   const vids = (await videosAll()).sort((a, b) => b.id - a.id);
   if (!vids.length) { g.innerHTML = '<p class="hint">No videos yet.</p>'; return; }
   for (const v of vids) {
-    const el = document.createElement('div'); el.className = 'item';
+    const el = document.createElement('div'); el.className = 'item'; el.dataset.id = v.id;
     el.innerHTML = `<video playsinline muted preload="metadata"></video>
-      <div class="meta">${new Date(v.created).toLocaleTimeString()} · ${Math.round(v.dur || 0)}s</div>
-      <div class="acts"><button data-a="share">Share</button><button data-a="del">Delete</button></div>`;
+      <div class="meta">${new Date(v.created).toLocaleTimeString()} · ${Math.round(v.dur || 0)}s <span class="badge"></span></div>
+      <div class="acts"><button data-a="share">QR / Email</button><button data-a="del">Delete</button></div>`;
+    el.querySelector('.badge').textContent = badgeText(v);
     const vid = el.querySelector('video');
     vid.src = URL.createObjectURL(v.blob) + '#t=0.1';
     vid.onclick = () => (vid.paused ? vid.play() : vid.pause());
-    el.querySelector('[data-a=share]').onclick = () => shareVideo(v);
+    el.querySelector('[data-a=share]').onclick = () => openShareSheet(v.id);
     el.querySelector('[data-a=del]').onclick = async () => {
       if (!confirm('Delete this video?')) return;
       await videoDel(v.id); renderGallery(); refreshCount();
     };
     g.appendChild(el);
   }
+}
+
+/* ---------- sharing: upload to Cloudinary, QR code, email via EmailJS ----------
+ * Every recording is queued for upload. Guests can type their email right away,
+ * even offline: the email is queued and sent as soon as the video is online. */
+const MAX_TRIES = 5;
+const uploadReady = () => !!(settings.cloudName && settings.uploadPreset);
+const emailReady = () => !!(settings.ejsService && settings.ejsTemplate && settings.ejsKey);
+const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const tagify = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+function shareUrl(v) {
+  const u = new URL('v.html', location.href);
+  u.search = '';
+  u.searchParams.set('c', v.cloud);
+  u.searchParams.set('id', v.publicId);
+  if (v.event) u.searchParams.set('e', v.event);
+  return u.href;
+}
+function badgeText(v) {
+  if (v.publicId) return '☁︎ online';
+  if (v.upload === 'uploading') return '↑ uploading';
+  if (v.upload === 'error') return '⚠︎ upload failed';
+  return uploadReady() ? '… waiting to upload' : '';
+}
+
+let queueBusy = false;
+async function processQueue() {
+  if (queueBusy || navigator.onLine === false) return;
+  queueBusy = true;
+  try {
+    const vids = (await videosAll()).sort((a, b) => a.id - b.id);
+    for (const v of vids) {
+      if (s.phase === 'recording') break; // keep the phone's full power for recording
+      if (!v.publicId && uploadReady() && (v.tries || 0) < MAX_TRIES) await uploadVideo(v);
+      const fresh = await videoGet(v.id);
+      if (fresh && fresh.publicId && emailReady() && (fresh.emails || []).some((e) => !e.sent && (e.tries || 0) < MAX_TRIES)) {
+        await sendEmails(fresh);
+      }
+    }
+  } catch (e) {
+    console.warn('share queue', e);
+  } finally {
+    queueBusy = false;
+  }
+}
+
+async function uploadVideo(v) {
+  await patchVideo(v.id, (r) => { r.upload = 'uploading'; });
+  const fd = new FormData();
+  fd.append('file', v.blob, `booth360-${v.id}.${ext(v.type)}`);
+  fd.append('upload_preset', settings.uploadPreset);
+  fd.append('tags', ['booth360', tagify(v.event || '')].filter(Boolean).join(','));
+  let result = {};
+  try {
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(settings.cloudName)}/video/upload`, { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.public_id) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
+    result = { upload: 'done', publicId: j.public_id, cloud: settings.cloudName, uploadError: '' };
+  } catch (e) {
+    result = { upload: 'error', uploadError: e.message };
+  }
+  await patchVideo(v.id, (r) => { Object.assign(r, result); if (result.upload === 'error') r.tries = (r.tries || 0) + 1; });
+}
+
+async function sendEmails(v) {
+  const url = shareUrl(v);
+  for (const e of v.emails.filter((x) => !x.sent && (x.tries || 0) < MAX_TRIES)) {
+    let ok = false, err = '';
+    try {
+      const r = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          service_id: settings.ejsService, template_id: settings.ejsTemplate, user_id: settings.ejsKey,
+          template_params: { to_email: e.to, video_url: url, event_name: v.event || settings.eventName || 'our 360 booth' },
+        }),
+      });
+      if (!r.ok) throw new Error((await r.text().catch(() => '')) || 'HTTP ' + r.status);
+      ok = true;
+    } catch (x) { err = x.message; }
+    await patchVideo(v.id, (r) => {
+      const m = r.emails.find((y) => y.to === e.to);
+      if (!m) return;
+      if (ok) { m.sent = true; m.error = ''; } else { m.error = err; m.tries = (m.tries || 0) + 1; }
+    });
+  }
+}
+
+async function addEmail(id, to) {
+  to = to.trim().toLowerCase();
+  if (!validEmail(to)) { toast('That email address doesn’t look right'); return false; }
+  await patchVideo(id, (r) => {
+    r.emails = r.emails || [];
+    const m = r.emails.find((y) => y.to === to);
+    if (m) { m.sent = false; m.tries = 0; m.error = ''; } // re-send
+    else r.emails.push({ to, sent: false, tries: 0 });
+  });
+  processQueue();
+  return true;
+}
+
+async function retryAll() {
+  for (const v of await videosAll()) {
+    if (v.publicId && !(v.emails || []).some((e) => !e.sent)) continue;
+    await patchVideo(v.id, (r) => { r.tries = 0; (r.emails || []).forEach((e) => { if (!e.sent) e.tries = 0; }); });
+  }
+  processQueue();
+}
+
+function drawQR(canvas, text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text); qr.make();
+  const n = qr.getModuleCount(), quiet = 4, cells = n + quiet * 2, px = Math.max(4, Math.floor(600 / cells));
+  canvas.width = canvas.height = cells * px;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
+  c.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect((k + quiet) * px, (r + quiet) * px, px, px);
+}
+
+// One share panel (QR + email) used by both the preview screen and the gallery sheet.
+async function renderShare(box, id) {
+  const v = await videoGet(id);
+  if (!v) { box.innerHTML = '<p class="hint">Video not found.</p>'; return; }
+  if (!box.dataset.built || box.dataset.id !== String(id)) {
+    box.dataset.built = '1'; box.dataset.id = id;
+    box.innerHTML = `
+      <div class="qrwrap"><canvas class="qr" hidden></canvas><p class="qrstatus"></p></div>
+      <a class="sharelink" target="_blank" rel="noopener" hidden></a>
+      <form class="emailform">
+        <input type="email" inputmode="email" autocomplete="off" autocapitalize="off" placeholder="Guest email" required>
+        <button class="primary" type="submit">Send</button>
+      </form>
+      <ul class="emails"></ul>
+      <div class="shareacts"><button type="button" class="ctl" data-a="save">Save to this phone</button>
+        <button type="button" class="ctl" data-a="retry" hidden>Retry upload</button></div>`;
+    box.querySelector('.emailform').onsubmit = async (e) => {
+      e.preventDefault();
+      const inp = e.target.querySelector('input');
+      if (await addEmail(id, inp.value)) { inp.value = ''; inp.blur(); toast('Email queued ✓'); }
+    };
+    box.querySelector('[data-a=save]').onclick = async () => shareVideo(await videoGet(id));
+    box.querySelector('[data-a=retry]').onclick = async () => {
+      await patchVideo(id, (r) => { r.tries = 0; r.upload = 'pending'; }); processQueue();
+    };
+  }
+  const qrc = box.querySelector('.qr'), st = box.querySelector('.qrstatus'), link = box.querySelector('.sharelink');
+  if (v.publicId) {
+    const url = shareUrl(v);
+    if (qrc.dataset.url !== url) { drawQR(qrc, url); qrc.dataset.url = url; }
+    qrc.hidden = false; link.hidden = false; link.href = url; link.textContent = url;
+    st.textContent = 'Scan to download the video';
+  } else {
+    qrc.hidden = true; link.hidden = true;
+    st.textContent = !uploadReady() ? 'QR code needs sharing set up: ⚙︎ → Sharing.'
+      : v.upload === 'error' ? 'Upload failed: ' + (v.uploadError || 'unknown error') + (v.tries >= MAX_TRIES ? '' : ' (will retry)')
+      : navigator.onLine === false ? 'Offline: will upload when the internet is back.'
+      : 'Uploading… the QR code appears when it’s online.';
+  }
+  box.querySelector('[data-a=retry]').hidden = !(v.upload === 'error' && !v.publicId);
+  box.querySelector('.emailform button').textContent = emailReady() ? 'Send' : 'Save email';
+  const ul = box.querySelector('.emails');
+  ul.innerHTML = '';
+  for (const e of v.emails || []) {
+    const li = document.createElement('li');
+    li.textContent = e.to + ' · ' + (e.sent ? 'sent ✓' : e.error ? (e.tries >= MAX_TRIES ? 'failed: ' : 'retrying: ') + e.error.slice(0, 80)
+      : !emailReady() ? 'saved (email not set up)' : v.publicId ? 'sending…' : 'sends after upload');
+    ul.appendChild(li);
+  }
+}
+
+function onVideoChanged(v) {
+  if (s.shareTargets.preview === v.id) renderShare($('#previewShare'), v.id);
+  if (s.shareTargets.sheet === v.id && !$('#sheetShare').hidden) renderShare($('#shareBox'), v.id);
+  const b = document.querySelector(`#gallery .item[data-id="${v.id}"] .badge`);
+  if (b) b.textContent = badgeText(v);
+}
+function openShareSheet(id) {
+  openSheet('sheetShare');
+  s.shareTargets.sheet = id;
+  renderShare($('#shareBox'), id);
 }
 
 /* ---------- wake lock ---------- */
@@ -268,7 +470,10 @@ function openSheet(id) {
   document.querySelectorAll('.sheet').forEach((el) => (el.hidden = el.id !== id));
   if (id === 'sheetGallery') renderGallery();
 }
-document.querySelectorAll('.sheet .close').forEach((b) => (b.onclick = () => (b.closest('.sheet').hidden = true)));
+document.querySelectorAll('.sheet .close').forEach((b) => (b.onclick = () => {
+  const sh = b.closest('.sheet'); sh.hidden = true;
+  if (sh.id === 'sheetShare') { s.shareTargets.sheet = null; openSheet('sheetGallery'); }
+}));
 
 /* ---------- settings UI ---------- */
 function bindSettings() {
@@ -288,12 +493,16 @@ function bindSettings() {
   bind('#setAfter', 'after');
   bind('#frameFit', 'frameFit');
   bind('#frameOpacity', 'frameOpacity', Number);
+  ['eventName', 'cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].forEach((k) => bind('#set_' + k, k, (x) => x.trim()));
 }
 async function onSettingChange(key) {
   if ((key === 'camera' || key === 'audio') && s.stream && s.phase !== 'recording') {
     try { await startCamera(); } catch (e) { toast('Camera error: ' + e.message, 4000); }
   }
   if (key === 'frameFit') loadFrameBlob(await kvGet('frame'));
+  if (['cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].includes(key)) {
+    clearTimeout(onSettingChange.t); onSettingChange.t = setTimeout(retryAll, 1500);
+  }
 }
 
 /* ---------- wiring ---------- */
@@ -314,7 +523,7 @@ $('#btnArm').onclick = () => {
 };
 $('#btnRec').onclick = () => {
   if (s.phase === 'recording') stopRecording();
-  else startRecording();
+  else startRecording(true);
 };
 $('#btnFrame').onclick = () => openSheet('sheetFrame');
 $('#btnSettings').onclick = () => openSheet('sheetSettings');
@@ -326,7 +535,6 @@ $('#frameFile').onchange = async (e) => {
   e.target.value = '';
 };
 $('#frameRemove').onclick = async () => { await kvDel('frame'); s.frame = null; $('#frameWarn').textContent = ''; toast('Frame removed'); };
-$('#pvShare').onclick = () => s.lastVideo && shareVideo(s.lastVideo);
 $('#pvNext').onclick = closePreview;
 
 (async function init() {
@@ -336,5 +544,8 @@ $('#pvNext').onclick = closePreview;
   refreshCount();
   requestAnimationFrame(render);
   setInterval(tick, 100);
+  setInterval(processQueue, 20_000);
+  window.addEventListener('online', processQueue);
+  processQueue();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

@@ -15,3 +15,30 @@ A 360 photo-booth camera that runs as an iPhone web app.
 5. Mount the phone, tap **Arm**, and start the arm. Tune the start speed in ⚙︎ with the speed bar.
 
 No build step: plain HTML/CSS/JS, served from any static host (e.g. GitHub Pages).
+
+## QR code & email sharing setup (one time, free accounts)
+
+Each recording uploads by itself to **Cloudinary** (video storage). The QR code and the email link both open a download page for that video (`v.html`). Emails go through **EmailJS**. If the Wi-Fi drops, uploads and emails wait on the phone and retry.
+
+### 1. Cloudinary (video storage)
+1. Sign up at cloudinary.com (free plan).
+2. On the dashboard, copy your **Cloud name**.
+3. Settings (gear) → **Upload** → **Upload presets** → **Add upload preset**:
+   - Signing mode: **Unsigned**
+   - Folder: `booth360` (optional)
+   - Save, and copy the **preset name**.
+
+   Anyone who knows an unsigned preset name can upload to it. In the preset, limit allowed formats to `mp4, webm` and set a maximum file size (e.g. 100 MB).
+
+### 2. EmailJS (sending emails)
+1. Sign up at emailjs.com (free plan).
+2. **Email Services** → Add new service (e.g. Gmail) → copy the **Service ID**.
+3. **Email Templates** → Create new template:
+   - To Email: `{{to_email}}`
+   - Subject: `Your 360 video from {{event_name}}`
+   - Content: `Thanks for visiting the 360 booth! Watch and save your video here: {{video_url}}`
+   - Save and copy the **Template ID**.
+4. **Account** → copy your **Public Key**.
+
+### 3. In the app
+⚙︎ → **Sharing**: enter the event name, Cloudinary cloud name and preset, and the three EmailJS values. Then set "After recording" to **Show the video, wait for me** if you want the QR code and email box on screen after each spin. Otherwise use **Videos → QR / Email** on any video.

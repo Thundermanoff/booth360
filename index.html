@@ -96,6 +96,29 @@
       </label>
     </div>
     <p class="hint">Watch the speed bar at the top while the arm spins. Set “Start” a bit below that number. The white tick on the bar is your start level.</p>
+
+    <h3>Sharing (QR code &amp; email)</h3>
+    <p class="hint">Fill these in once (setup steps are in the README on GitHub). Videos upload by themselves; if the Wi-Fi drops they wait and retry.</p>
+    <div class="grid">
+      <label>Event name (shown on the download page and in the email)
+        <input id="set_eventName" type="text" placeholder="e.g. Summer Gala 2026"></label>
+      <label>Cloudinary cloud name
+        <input id="set_cloudName" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label>Cloudinary upload preset (unsigned)
+        <input id="set_uploadPreset" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label>EmailJS service ID
+        <input id="set_ejsService" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label>EmailJS template ID
+        <input id="set_ejsTemplate" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label>EmailJS public key
+        <input id="set_ejsKey" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+    </div>
+  </section>
+
+  <!-- Share one video: QR + email -->
+  <section id="sheetShare" class="sheet" hidden>
+    <div class="sheet-head"><h2>Share video</h2><button class="close">Back</button></div>
+    <div id="shareBox" class="sharebox"></div>
   </section>
 
   <!-- Gallery sheet -->
@@ -107,13 +130,14 @@
 
   <!-- Preview after a recording -->
   <section id="preview" class="overlay" hidden>
-    <video id="previewVideo" playsinline loop controls></video>
+    <video id="previewVideo" playsinline loop controls muted></video>
+    <div id="previewShare" class="sharebox"></div>
     <div class="preview-actions">
-      <button id="pvShare" class="primary">Share / Save</button>
-      <button id="pvNext" class="ctl">Next guest</button>
+      <button id="pvNext" class="primary">Next guest</button>
     </div>
   </section>
 
+  <script src="qrcode.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

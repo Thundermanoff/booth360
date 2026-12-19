@@ -42,3 +42,14 @@ Each recording uploads by itself to **Cloudinary** (video storage). The QR code 
 
 ### 3. In the app
 ⚙︎ → **Sharing**: enter the event name, Cloudinary cloud name and preset, and the three EmailJS values. Then set "After recording" to **Show the video, wait for me** if you want the QR code and email box on screen after each spin. Otherwise use **Videos → QR / Email** on any video.
+
+## iPad share station
+
+An iPad next to the booth shows each new video, a big QR code, an email box and a strip of recent videos (so guests who walked away can still find theirs).
+
+1. Finish the Sharing setup above on the booth phone.
+2. Phone: ⚙︎ → **Share station** → **Pair an iPad**.
+3. iPad: open the **Camera** app, scan that code, and open the link. Then Share → **Add to Home Screen** and use it from there. Settings → Accessibility → **Guided Access** keeps guests inside the app.
+4. After changing the event name or EmailJS settings, pair again.
+
+The phone tells the iPad about each uploaded video through **ntfy.sh**, a free public notification relay (no account needed), on a random private channel name. The notice contains only the public download link details: no video, no emails. **New pairing code** on the phone switches to a fresh channel.

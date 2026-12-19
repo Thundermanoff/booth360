@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Booth360 Station">
+<meta name="theme-color" content="#000000">
+<title>Booth360 share station</title>
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #07070a; color: #fff; overflow: hidden;
+    font: 18px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  button, input { font: inherit; }
+  [hidden] { display: none !important; }
+  #app { height: 100%; display: grid; grid-template-rows: auto 1fr auto;
+    padding: calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 14px) calc(env(safe-area-inset-left) + 20px); gap: 14px; }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  header h1 { margin: 0; font-size: 28px; }
+  #conn { font-size: 14px; color: #aaa; }
+  #conn.live::before { content: '● '; color: #29c46b; }
+  #conn.down::before { content: '● '; color: #ff6b6b; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 28px; min-height: 0; align-items: center; }
+  .player { align-self: stretch; height: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .player video { max-width: 100%; max-height: 100%; border-radius: 20px; background: #000; box-shadow: 0 0 0 4px #ffffff14; }
+  .player video.fresh { box-shadow: 0 0 0 6px #2d9cff; }
+  .panel { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+  .panel h2 { margin: 0; font-size: 30px; }
+  #qr { width: min(34vw, 46vh, 360px); height: auto; border-radius: 18px; image-rendering: pixelated; background: #fff; }
+  .or { color: #aaa; }
+  form { display: flex; gap: 10px; width: min(100%, 460px); }
+  form input { flex: 1; min-width: 0; padding: 16px; border-radius: 14px; border: 0; background: #1f1f24; color: #fff; font-size: 20px; }
+  form button { padding: 16px 22px; border-radius: 14px; border: 0; background: #2d9cff; color: #fff; font-weight: 700; }
+  #emailMsg { min-height: 1.4em; color: #bbb; font-size: 16px; }
+  #emailMsg.ok { color: #29c46b; } #emailMsg.err { color: #ff6b6b; }
+  #strip { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; min-height: 0; }
+  #strip button { flex: none; scroll-snap-align: start; width: 84px; padding: 0; border: 3px solid transparent; border-radius: 12px; background: #000; overflow: hidden; }
+  #strip button.sel { border-color: #2d9cff; }
+  #strip img { display: block; width: 100%; aspect-ratio: 9/16; object-fit: cover; }
+  #strip .t { display: block; font-size: 12px; color: #ccc; padding: 2px 0; background: #111; }
+  .idle { grid-column: 1 / -1; text-align: center; }
+  .idle h2 { font-size: 48px; margin: 0 0 10px; }
+  .idle p { color: #aaa; }
+  .msg { max-width: 560px; margin: 15vh auto; text-align: center; padding: 20px; }
+  @media (orientation: portrait) {
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    #qr { width: min(46vw, 28vh, 300px); }
+    .panel h2 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+  <div id="unpaired" class="msg" hidden>
+    <h1>Booth360 share station</h1>
+    <p>This screen isn’t paired yet. On the booth phone open <b>⚙︎ → Share station → Pair an iPad</b> and scan the QR code with this iPad’s camera.</p>
+  </div>
+  <div id="app" hidden>
+    <header><h1 id="event">360 Booth</h1><span id="conn">Connecting…</span></header>
+    <main>
+      <div class="idle" id="idle"><h2>Step on and spin!</h2><p>Your video will appear here a few seconds after the ride.</p></div>
+      <div class="player" id="playerBox" hidden><video id="vid" playsinline autoplay loop muted></video></div>
+      <div class="panel" id="panel" hidden>
+        <h2>Get your video</h2>
+        <canvas id="qr"></canvas>
+        <div>Scan with your phone camera</div>
+        <div class="or">or send it to your email</div>
+        <form id="emailForm" autocomplete="off">
+          <input id="email" type="email" inputmode="email" autocapitalize="off" placeholder="your@email.com" required>
+          <button type="submit">Send</button>
+        </form>
+        <div id="emailMsg"></div>
+      </div>
+    </main>
+    <div id="strip"></div>
+  </div>
+  <script src="qrcode.js"></script>
+  <script src="station.js"></script>
+</body>
+</html>

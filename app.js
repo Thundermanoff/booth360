@@ -9,7 +9,7 @@ const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
 const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm',
   frameFit: 'stretch', frameOpacity: 100,
-  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '' };
+  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', stationTopic: '' };
 const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigger
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
 const REARM_QUIET_MS = 1500; // arm must be still this long before re-arming
@@ -311,6 +311,9 @@ async function processQueue() {
       if (s.phase === 'recording') break; // keep the phone's full power for recording
       if (!v.publicId && uploadReady() && (v.tries || 0) < MAX_TRIES) await uploadVideo(v);
       const fresh = await videoGet(v.id);
+      if (fresh && fresh.publicId && settings.stationTopic && !fresh.stationSent && fresh.id > Date.now() - 12 * 3600e3) {
+        await publishToStation(fresh);
+      }
       if (fresh && fresh.publicId && emailReady() && (fresh.emails || []).some((e) => !e.sent && (e.tries || 0) < MAX_TRIES)) {
         await sendEmails(fresh);
       }
@@ -362,6 +365,43 @@ async function sendEmails(v) {
       if (ok) { m.sent = true; m.error = ''; } else { m.error = err; m.tries = (m.tries || 0) + 1; }
     });
   }
+}
+
+/* ---------- share station (iPad) ----------
+ * The phone announces each uploaded video on a private ntfy.sh topic; the paired iPad listens.
+ * The message holds only the public download link details, never the video or any email. */
+async function publishToStation(v) {
+  try {
+    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(settings.stationTopic), {
+      method: 'POST',
+      body: JSON.stringify({ t: 'booth360', c: v.cloud, id: v.publicId, e: v.event || '', at: v.id }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    await patchVideo(v.id, (r2) => { r2.stationSent = true; });
+  } catch (e) {
+    console.warn('station publish failed, will retry', e);
+  }
+}
+function newStationTopic() {
+  const a = new Uint8Array(15); crypto.getRandomValues(a);
+  settings.stationTopic = 'booth360-' + Array.from(a, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 24);
+  saveSettings();
+}
+function stationLink() {
+  if (!settings.stationTopic) newStationTopic();
+  const cfg = { topic: settings.stationTopic, e: settings.eventName, s: settings.ejsService, t: settings.ejsTemplate, k: settings.ejsKey };
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(cfg)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const u = new URL('station.html', location.href); u.search = ''; u.hash = 'p=' + b64;
+  return u.href;
+}
+function openStationSheet() {
+  openSheet('sheetStation');
+  const url = stationLink();
+  drawQR($('#stationQR'), url);
+  $('#stationLink').href = url; $('#stationLink').textContent = url;
+  $('#stationWarn').textContent = !uploadReady() ? 'Set up Cloudinary first (Sharing above): the iPad can only show videos once they are uploaded.'
+    : !emailReady() ? 'EmailJS isn’t set up, so the iPad will show the QR code only (no email box).' : '';
+  processQueue();
 }
 
 async function addEmail(id, to) {
@@ -527,6 +567,11 @@ $('#btnRec').onclick = () => {
 };
 $('#btnFrame').onclick = () => openSheet('sheetFrame');
 $('#btnSettings').onclick = () => openSheet('sheetSettings');
+$('#btnPairStation').onclick = openStationSheet;
+$('#btnNewStation').onclick = () => {
+  if (!confirm('Make a new pairing code? Any iPad paired before will stop getting videos until it scans the new code.')) return;
+  newStationTopic(); openStationSheet();
+};
 $('#btnGallery').onclick = () => openSheet('sheetGallery');
 $('#frameFile').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;

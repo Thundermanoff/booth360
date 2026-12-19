@@ -113,6 +113,20 @@
       <label>EmailJS public key
         <input id="set_ejsKey" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
     </div>
+
+    <h3>Share station (iPad)</h3>
+    <p class="hint">An iPad next to the booth shows each new video with a big QR code and an email box. Finish the Sharing settings above first.</p>
+    <button id="btnPairStation" class="primary" type="button">Pair an iPad</button>
+  </section>
+
+  <!-- Pair the iPad share station -->
+  <section id="sheetStation" class="sheet" hidden>
+    <div class="sheet-head"><h2>Pair an iPad</h2><button class="close">Done</button></div>
+    <p class="hint">Open the <b>Camera</b> app on the iPad, scan this code and open the link. Then on the iPad: Share → <b>Add to Home Screen</b>, and open it from there. Pair again after changing the event name or EmailJS settings.</p>
+    <p id="stationWarn" class="err"></p>
+    <canvas id="stationQR" class="qr"></canvas>
+    <a id="stationLink" class="sharelink" target="_blank" rel="noopener"></a>
+    <button id="btnNewStation" class="danger" type="button">New pairing code</button>
   </section>
 
   <!-- Share one video: QR + email -->

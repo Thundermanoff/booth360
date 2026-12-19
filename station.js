@@ -58,6 +58,32 @@
   let current = null, currentEvent = null, lastTouch = 0;
   JSON.parse(localStorage.getItem('booth360.station.videos') || '[]').forEach((v) => videos.set(v.id, v));
 
+  // Videos sent straight from the iPhone (no cloud) are kept in this iPad's own storage.
+  const dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('booth360-station', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('blobs');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const idb = (mode, fn) => dbp.then((db) => new Promise((res, rej) => {
+    const t = db.transaction('blobs', mode), q = fn(t.objectStore('blobs'));
+    t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
+  }));
+  const urls = new Map();
+  async function localUrl(id) {
+    if (urls.has(id)) return urls.get(id);
+    const blob = await idb('readonly', (o) => o.get(id));
+    if (!blob) return '';
+    const u = URL.createObjectURL(blob); urls.set(id, u); return u;
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  async function onDirectVideo(meta, blob) {
+    const id = 'local-' + String(meta.id).replace(/\D/g, '').slice(0, 20);
+    if (!videos.has(id)) await idb('readwrite', (o) => o.put(blob, id));
+    $('#conn').className = 'live'; $('#conn').textContent = 'Live';
+    addVideo({ local: true, id, e: meta.e, at: Number(meta.at) || Date.now(), ev: meta.ev, es: meta.es }, true);
+  }
+  const onDirectProgress = (f) => { $('#conn').className = 'live'; $('#conn').textContent = 'Receiving video… ' + Math.round(f * 100) + '%'; };
+
   const base = (v) => 'https://res.cloudinary.com/' + v.c + '/video/upload/';
   const shareUrl = (v) => {
     const u = new URL('v.html', location.href); u.hash = ''; u.search = '';
@@ -89,10 +115,12 @@
   function save() { localStorage.setItem('booth360.station.videos', JSON.stringify(sorted().slice(0, 1000))); }
 
   function addVideo(raw, live, bulk) {
-    if (!raw || !CLOUD_RE.test(raw.c || '') || !ID_RE.test(raw.id || '') || String(raw.id).includes('..')) return;
+    if (!raw) return;
+    const isLocal = raw.local === true && /^local-\d{1,20}$/.test(raw.id || '');
+    if (!isLocal && (!CLOUD_RE.test(raw.c || '') || !ID_RE.test(raw.id || '') || String(raw.id).includes('..'))) return;
     const old = videos.get(raw.id);
     const v = {
-      c: raw.c, id: raw.id, e: String(raw.e || (old && old.e) || '').slice(0, 80),
+      local: isLocal || undefined, c: isLocal ? undefined : raw.c, id: raw.id, e: String(raw.e || (old && old.e) || '').slice(0, 80),
       at: (old && old.at) || Number(raw.at) || Date.now(),
       ev: /^[A-Za-z0-9_-]{1,80}$/.test(raw.ev || '') ? raw.ev : (old && old.ev) || undefined,
       es: Number(raw.es) || (old && old.es) || undefined,
@@ -127,20 +155,42 @@
     for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect((k + quiet) * px, (r + quiet) * px, px, px);
   }
 
-  function select(v, fresh) {
-    current = v;
+  let currentBlob = null;
+  async function select(v, fresh) {
+    current = v; currentBlob = null;
     $('#idle').hidden = true; $('#playerBox').hidden = false; $('#panel').hidden = false;
+    $('#panelLocal').hidden = !v.local; $('#panelPublic').hidden = !!v.local;
     const vid = $('#vid');
-    vid.src = base(v) + v.id + '.mp4';
-    vid.play().catch(() => {});
     vid.classList.toggle('fresh', !!fresh);
     if (fresh) setTimeout(() => vid.classList.remove('fresh'), 4000);
-    drawQR($('#qr'), shareUrl(v));
-    $('#email').value = ''; setMsg('');
     renderStrip();
+    if (v.local) {
+      vid.src = await localUrl(v.id);
+      idb('readonly', (o) => o.get(v.id)).then((b) => { if (current === v) currentBlob = b; });
+    } else {
+      vid.src = base(v) + v.id + '.mp4';
+      drawQR($('#qr'), shareUrl(v));
+      $('#email').value = ''; setMsg('');
+    }
+    vid.play().catch(() => {});
   }
+  // Save to Photos / AirDrop from the iPad's share sheet.
+  $('#btnSaveLocal').onclick = async () => {
+    if (!currentBlob || !current) return;
+    const file = new File([currentBlob], 'booth360-' + current.id.replace('local-', '') + '.mp4', { type: currentBlob.type || 'video/mp4' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); }
+    } catch (_) { /* cancelled */ }
+  };
 
   const thumb = (v) => base(v) + 'so_2,w_200,h_356,c_fill/' + v.id + '.jpg';
+  function thumbEl(v) {
+    if (!v.local) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = thumb(v); return img; }
+    const el = document.createElement('video'); el.muted = true; el.playsInline = true; el.preload = 'metadata';
+    localUrl(v.id).then((u) => { if (u) el.src = u + '#t=0.5'; });
+    return el;
+  }
   function renderStrip() {
     const strip = $('#strip');
     strip.textContent = '';
@@ -149,8 +199,7 @@
       const b = document.createElement('button');
       b.type = 'button';
       if (current && current.id === v.id) b.className = 'sel';
-      const img = document.createElement('img');
-      img.loading = 'lazy'; img.alt = ''; img.src = thumb(v);
+      const img = thumbEl(v);
       const t = document.createElement('span'); t.className = 't';
       t.textContent = new Date(v.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       b.append(img, t);
@@ -168,8 +217,8 @@
     for (const ev of evs) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'evcard' + (ev.key === currentEvent ? ' sel' : '');
-      const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
-      if (ev.latest) img.src = thumb(ev.latest); else img.className = 'empty';
+      let img;
+      if (ev.latest) img = thumbEl(ev.latest); else { img = document.createElement('img'); img.className = 'empty'; img.alt = ''; }
       const txt = document.createElement('span'); txt.className = 'evtxt';
       const n = document.createElement('b'); n.textContent = ev.name;
       const w = document.createElement('span'); w.textContent = fmtWhen(ev.started);
@@ -265,6 +314,10 @@
           clearTimeout(es.pingT); es.pingT = setTimeout(() => { pingUntil = 0; setConn(es.readyState === 1 ? 'live' : 'down', es.readyState === 1 ? 'Live' : 'Reconnecting…'); }, 8000);
         }
         if (v && v.t === 'booth360') addVideo(v, opened && Date.now() / 1000 - (d.time || 0) < 120);
+        const known = v && v.t === 'booth360-file' && videos.has('local-' + String(v.id).replace(/\D/g, '').slice(0, 20));
+        if (v && !known && (v.t === 'rtc-offer' || v.t === 'booth360-file')) {
+          Direct.handle(cfg.topic, d, v, onDirectVideo, onDirectProgress).catch((e) => console.warn('direct receive failed', e));
+        }
         // The phone started a new event: show its (still empty) folder right away.
         if (v && v.t === 'booth360-event' && /^[A-Za-z0-9_-]{1,80}$/.test(v.ev || '') && Date.now() / 1000 - (d.time || 0) < 120) {
           pendingEvent = { key: v.ev, name: String(v.e || 'Event').slice(0, 80), started: Number(v.es) || Date.now() };

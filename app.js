@@ -219,8 +219,9 @@ async function finishRecording() {
   s.lastVideo = v;
   refreshCount();
   if (settings.after === 'preview') showPreview(v);
-  else toast('Saved ✓ video #' + (await videosAll()).length +
-    (!uploadReady() ? '. Not sent to the iPad: set up Cloudinary in ⚙︎ → Sharing.' : '. Uploading…'), !uploadReady() ? 6000 : 2200);
+  else toast('Saved ✓ video #' + (await videosAll()).length + (uploadReady() ? '. Uploading…'
+    : settings.stationTopic ? '. Sending to the iPad…' : '. Pair the iPad in ⚙︎ → Share station to see it there.'),
+    uploadReady() || settings.stationTopic ? 2200 : 6000);
   processQueue();
 }
 
@@ -348,6 +349,8 @@ function shareUrl(v) {
 }
 function badgeText(v) {
   if (v.publicId) return '☁︎ online';
+  if (v.stationSent) return '✓ on iPad';
+  if (!uploadReady()) return settings.stationTopic ? (v.directError ? '⚠︎ not on iPad yet' : '… sending to iPad') : '';
   if (v.upload === 'uploading') return '↑ uploading';
   if (v.upload === 'error') return '⚠︎ upload failed';
   return uploadReady() ? '… waiting to upload' : '';
@@ -362,6 +365,8 @@ async function processQueue() {
     for (const v of vids) {
       if (s.phase === 'recording') break; // keep the phone's full power for recording
       if (!v.publicId && uploadReady() && (v.tries || 0) < MAX_TRIES) await uploadVideo(v);
+      // No cloud account: send the video straight to the paired iPad instead.
+      if (!uploadReady() && settings.stationTopic && !v.stationSent && !v.publicId) await sendDirect(v);
       const fresh = await videoGet(v.id);
       if (fresh && fresh.publicId && settings.stationTopic && !fresh.stationSent && fresh.id > Date.now() - 12 * 3600e3) {
         await publishToStation(fresh);
@@ -426,6 +431,20 @@ async function sendEmails(v) {
   }
 }
 
+/* ---------- direct to iPad (no cloud account) ---------- */
+async function sendDirect(v) {
+  const meta = { id: v.id, e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 };
+  try {
+    const how = await Direct.send(settings.stationTopic, v.blob, meta);
+    await patchVideo(v.id, (r) => { r.stationSent = true; r.directError = ''; });
+    toast('Sent to the iPad ✓' + (how === 'relay' ? ' (via relay)' : ''));
+  } catch (e) {
+    const first = !v.directError;
+    await patchVideo(v.id, (r) => { r.directError = e.message; });
+    if (first) toast('Couldn’t reach the iPad (' + e.message + '). Will keep trying.', 6000);
+  }
+}
+
 /* ---------- share station (iPad) ----------
  * The phone announces each uploaded video on a private ntfy.sh topic; the paired iPad listens.
  * The message holds only the public download link details, never the video or any email. */
@@ -463,8 +482,7 @@ function openStationSheet() {
   const url = stationLink();
   drawQR($('#stationQR'), url);
   $('#stationLink').href = url; $('#stationLink').textContent = url;
-  $('#stationWarn').textContent = !uploadReady() ? 'Set up Cloudinary first (Sharing above): the iPad can only show videos once they are uploaded.'
-    : !emailReady() ? 'EmailJS isn’t set up, so the iPad will show the QR code only (no email box).' : '';
+  $('#stationWarn').textContent = '';
   processQueue();
 }
 

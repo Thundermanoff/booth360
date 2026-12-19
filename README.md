@@ -16,6 +16,14 @@ A 360 photo-booth camera that runs as an iPhone web app.
 
 No build step: plain HTML/CSS/JS, served from any static host (e.g. GitHub Pages).
 
+## Private mode (no cloud account)
+
+Leave the Cloudinary fields empty and pair the iPad (⚙︎ → Share station).
+Each video then goes straight from the iPhone to the iPad over the local
+connection. If that fails, it goes through a temporary relay that deletes it
+within a few hours. Videos are saved on the iPad under their event. Tap
+**Save / AirDrop** to keep or send one. No QR code or email is offered in this mode.
+
 ## QR code & email sharing setup (one time, free accounts)
 
 Each recording uploads by itself to **Cloudinary** (video storage). The QR code and the email link both open a download page for that video (`v.html`). Emails go through **EmailJS**. If the Wi-Fi drops, uploads and emails wait on the phone and retry.

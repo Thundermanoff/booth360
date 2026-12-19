@@ -161,13 +161,19 @@
   function connect() {
     const es = new EventSource('https://ntfy.sh/' + cfg.topic + '/sse?since=12h');
     let opened = false;
-    es.onopen = () => { opened = true; $('#conn').className = 'live'; $('#conn').textContent = 'Live'; };
-    es.onerror = () => { $('#conn').className = 'down'; $('#conn').textContent = 'Reconnecting…'; };
+    let pingUntil = 0;
+    const setConn = (cls, text) => { if (Date.now() < pingUntil) return; $('#conn').className = cls; $('#conn').textContent = text; };
+    es.onopen = () => { opened = true; setConn('live', 'Live'); };
+    es.onerror = () => setConn('down', 'Reconnecting…');
     es.onmessage = (m) => {
       try {
         const d = JSON.parse(m.data);
         if (d.event !== 'message') return;
         const v = JSON.parse(d.message);
+        if (v && v.t === 'booth360-ping' && Date.now() / 1000 - (d.time || 0) < 60) {
+          pingUntil = 0; setConn('live ping', 'Connected to the booth phone ✓'); pingUntil = Date.now() + 8000;
+          clearTimeout(es.pingT); es.pingT = setTimeout(() => { pingUntil = 0; setConn(es.readyState === 1 ? 'live' : 'down', es.readyState === 1 ? 'Live' : 'Reconnecting…'); }, 8000);
+        }
         if (v && v.t === 'booth360') addVideo(v, opened && Date.now() / 1000 - (d.time || 0) < 120);
       } catch (_) { /* ignore anything that isn't ours */ }
     };

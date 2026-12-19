@@ -216,7 +216,8 @@ async function finishRecording() {
   s.lastVideo = v;
   refreshCount();
   if (settings.after === 'preview') showPreview(v);
-  else toast('Saved ✓ video #' + (await videosAll()).length);
+  else toast('Saved ✓ video #' + (await videosAll()).length +
+    (!uploadReady() ? '. Not sent to the iPad: set up Cloudinary in ⚙︎ → Sharing.' : '. Uploading…'), !uploadReady() ? 6000 : 2200);
   processQueue();
 }
 
@@ -339,6 +340,7 @@ async function uploadVideo(v) {
     result = { upload: 'done', publicId: j.public_id, cloud: settings.cloudName, uploadError: '' };
   } catch (e) {
     result = { upload: 'error', uploadError: e.message };
+    toast('Upload failed: ' + e.message, 6000);
   }
   await patchVideo(v.id, (r) => { Object.assign(r, result); if (result.upload === 'error') r.tries = (r.tries || 0) + 1; });
 }
@@ -378,8 +380,10 @@ async function publishToStation(v) {
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     await patchVideo(v.id, (r2) => { r2.stationSent = true; });
+    toast('Uploaded ✓ and sent to the iPad');
   } catch (e) {
     console.warn('station publish failed, will retry', e);
+    toast('Uploaded, but couldn’t reach the iPad (' + e.message + '). Will retry.', 6000);
   }
 }
 function newStationTopic() {
@@ -571,6 +575,14 @@ $('#btnRec').onclick = () => {
 $('#btnFrame').onclick = () => openSheet('sheetFrame');
 $('#btnSettings').onclick = () => openSheet('sheetSettings');
 $('#btnPairStation').onclick = openStationSheet;
+$('#btnTestStation').onclick = async () => {
+  try {
+    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(stationCfg().topic), {
+      method: 'POST', body: JSON.stringify({ t: 'booth360-ping', at: Date.now() }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    toast('Test sent: the iPad should show “Connected to the booth phone ✓”. If it doesn’t, pair again with the code.', 6000);
+  } catch (e) { toast('This phone can’t reach the relay: ' + e.message, 6000); }
+};
 $('#pairForm').onsubmit = async (e) => {
   e.preventDefault();
   const code = $('#pairCodeInput').value.replace(/\D/g, '');

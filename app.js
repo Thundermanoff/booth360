@@ -6,6 +6,8 @@
 const W = 1080, H = 1920, FPS = 30;
 const $ = (s) => document.querySelector(s);
 const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
+ctx.imageSmoothingQuality = 'high';
+const VIDEO_BPS = 16_000_000; // about what the iPhone Camera app uses for 1080p
 
 const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', stab: 'normal', photoGap: 1,
   frameFit: 'stretch', frameOpacity: 100,
@@ -107,12 +109,40 @@ async function startCamera() {
   });
   const v = stream.getVideoTracks()[0], a = stream.getAudioTracks()[0];
   if (!v || !a) { stream.getTracks().forEach((t) => t.stop()); throw Object.assign(new Error(!v ? 'no camera' : 'no microphone'), { name: 'NotFoundError' }); }
+  await bestResolution(v);
   s.stream = stream;
   s.audioTrack = a;
   // iPhone stops the camera and microphone when the app goes to the background or a call comes in.
   [v, a].forEach((t) => t.addEventListener('ended', () => { if (s.stream === stream) needRestart(); }));
   cam.srcObject = stream;
   await cam.play().catch(() => {});
+}
+// An upright iPhone may read "1920 wide, 1080 high" the wrong way round and fall back to a smaller
+// picture. Try both ways round and keep whichever gives the most pixels (full HD or better).
+async function bestResolution(track) {
+  const px = () => { const st = track.getSettings(); return (st.width || 0) * (st.height || 0); };
+  const tries = [
+    { width: { ideal: 1920 }, height: { ideal: 1080 } },
+    { width: { ideal: 1080 }, height: { ideal: 1920 } },
+    { width: { ideal: 1920 }, height: { ideal: 1440 } },
+    { width: { ideal: 1440 }, height: { ideal: 1920 } },
+  ];
+  let best = { c: tries[0], n: px() };
+  if (best.n >= 1920 * 1080) return showCamInfo(track);
+  for (const c of tries.slice(1)) {
+    try { await track.applyConstraints({ ...c, frameRate: { ideal: FPS } }); } catch (_) { continue; }
+    const n = px(); if (n > best.n) best = { c, n };
+    if (n >= 1920 * 1080) break;
+  }
+  try { await track.applyConstraints({ ...best.c, frameRate: { ideal: FPS } }); } catch (_) {}
+  showCamInfo(track);
+}
+function showCamInfo(track) {
+  const st = track.getSettings(), w = st.width || cam.videoWidth, h = st.height || cam.videoHeight;
+  const long = Math.max(w || 0, h || 0);
+  const el = $('#camInfo');
+  if (el) el.textContent = `Camera picture: ${w}×${h}${st.frameRate ? ' at ' + Math.round(st.frameRate) + ' fps' : ''} · saved as 1080×1920 at ${VIDEO_BPS / 1e6} Mbps`
+    + (long && long < 1920 ? ' ⚠︎ the camera is giving less than full HD, so videos will be softer' : '');
 }
 function cameraHelp(e) {
   const n = e && e.name;
@@ -351,7 +381,7 @@ function startRecording(manual) {
   out.addTrack(s.audioTrack);
   s.recMime = pickMime();
   s.chunks = [];
-  s.recorder = new MediaRecorder(out, { ...(s.recMime && { mimeType: s.recMime }), videoBitsPerSecond: 8_000_000 });
+  s.recorder = new MediaRecorder(out, { ...(s.recMime && { mimeType: s.recMime }), videoBitsPerSecond: VIDEO_BPS });
   s.recorder.ondataavailable = (e) => e.data && e.data.size && s.chunks.push(e.data);
   s.recorder.onstop = finishRecording;
   s.recorder.start(1000);

@@ -7,14 +7,13 @@ const W = 1080, H = 1920, FPS = 30;
 const $ = (s) => document.querySelector(s);
 const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
-const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', slowmo: 'half', stab: 'normal', photoGap: 1,
+const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', stab: 'normal', photoGap: 1,
   frameFit: 'stretch', frameOpacity: 100,
   eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', 
   eventId: '', eventStarted: 0 };
 const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigger
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
 const REARM_QUIET_MS = 1500; // arm must be still this long before re-arming
-const SLOW = 0.5;            // slow-motion replay speed
 const SNAPS = 20;            // at most this many photos from every recording
 // Photo times (seconds into the spin): one every settings.photoGap seconds, up to SNAPS.
 function snapTimesFor(dur) {
@@ -93,7 +92,6 @@ function updateMeter() {
   $('#meterStart').style.left = Math.min(100, (settings.start / max) * 100) + '%';
   $('#meterVal').textContent = Math.round(s.rate) + '°/s';
   if (s.phase === 'recording') {
-    if (s.replay) { $('#status').textContent = 'SLOW-MO REPLAY'; return; }
     const sec = Math.floor((performance.now() - s.recStart) / 1000);
     $('#status').textContent = 'REC ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
   }
@@ -102,15 +100,36 @@ function updateMeter() {
 /* ---------- camera ---------- */
 async function startCamera() {
   if (s.stream) s.stream.getTracks().forEach((t) => t.stop());
+  // Both are required: the booth records video with sound.
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: settings.camera, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } }, // 60 fps makes the slow-motion replay smooth
-    audio: settings.audio ? { echoCancellation: false, noiseSuppression: false } : false,
+    video: { facingMode: settings.camera, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: FPS } },
+    audio: { echoCancellation: false, noiseSuppression: false },
   });
+  const v = stream.getVideoTracks()[0], a = stream.getAudioTracks()[0];
+  if (!v || !a) { stream.getTracks().forEach((t) => t.stop()); throw Object.assign(new Error(!v ? 'no camera' : 'no microphone'), { name: 'NotFoundError' }); }
   s.stream = stream;
-  s.audioTrack = stream.getAudioTracks()[0] || null;
+  s.audioTrack = a;
+  // iPhone stops the camera and microphone when the app goes to the background or a call comes in.
+  [v, a].forEach((t) => t.addEventListener('ended', () => { if (s.stream === stream) needRestart(); }));
   cam.srcObject = stream;
   await cam.play().catch(() => {});
 }
+function cameraHelp(e) {
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera or microphone access is blocked. In Safari tap “aA” → Website Settings → set Camera and Microphone to Allow. In the home-screen app: iPhone Settings → Apps → Safari → Camera and Microphone → Allow. Then tap Start booth again.';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No ' + (/micro/.test((e && e.message) || '') ? 'microphone' : 'camera') + ' was found. Close other apps that use the camera or microphone, then tap Start booth again.';
+  if (n === 'NotReadableError' || n === 'AbortError') return 'The camera or microphone is busy (a call, FaceTime or another app). Close it, then tap Start booth again.';
+  return 'Camera and microphone are needed (' + ((e && e.message) || n) + '). In Safari tap “aA” → Website Settings → set Camera and Microphone to Allow, or iPhone Settings → Apps → Safari → Camera and Microphone → Allow. Then tap Start booth again.';
+}
+function needRestart() {
+  if (s.phase === 'recording') stopRecording();
+  $('#splash').hidden = false;
+  $('#splashErr').textContent = 'The camera or microphone stopped. Tap Start booth to turn them back on.';
+}
+document.addEventListener('visibilitychange', () => {
+  const dead = s.stream && s.stream.getTracks().some((t) => t.readyState === 'ended');
+  if (document.visibilityState === 'visible' && dead) needRestart();
+});
 
 /* ---------- render loop: camera + frame -> canvas ---------- */
 function drawFrameImage(ctx) {
@@ -127,12 +146,12 @@ function drawFrameImage(ctx) {
   }
   ctx.globalAlpha = 1;
 }
-// Camera (or the slow-motion replay of the raw camera) + frame image, into a 1080x1920 canvas.
+// Camera + frame image, stabilized, into a 1080x1920 canvas.
 function drawScene(ctx, src, overlay = true, tf = null) {
   const vw = src.videoWidth, vh = src.videoHeight;
   if (vw && vh) {
     const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc; // cover
-    const mirror = settings.camera === 'user' && src !== s.finalSrc;
+    const mirror = settings.camera === 'user';
     ctx.save();
     if (tf) { // stabilizer: undo the shake, zoomed in so the edges stay filled
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
@@ -152,17 +171,12 @@ function smallCopy(scale) {
   c.getContext('2d').drawImage(stage, 0, 0, c.width, c.height); return c;
 }
 function render() {
-  const rv = s.replay;
-  if (rv === 'pending') { /* hold the last frame while the replay loads */ }
-  else if (rv) {
-    drawScene(ctx, rv, true, stabAtRec(rv.currentTime));
-    // Photos: one every photoGap seconds of the spin, taken from the replay (with the frame on top).
-    while (s.snapAt < s.snapTimes.length && rv.currentTime >= s.snapTimes[s.snapAt]) { s.snapAt++; s.snaps.push(jpeg(stage)); }
-  } else {
-    const tf = stabAt(performance.now() - GYRO_LAG_MS);
-    drawScene(ctx, cam, true, tf);
-    if (s.phase === 'recording' && !s.replay && s.stabLog) s.stabLog.push([(performance.now() - s.recStart) / 1000, tf]);
-    if (s.phase === 'recording' && ++s.frameNo === THUMB_FRAME) s.thumbP = jpeg(smallCopy(0.5), 0.8);
+  drawScene(ctx, cam, true, stabAt(performance.now() - GYRO_LAG_MS));
+  if (s.phase === 'recording') {
+    if (++s.frameNo === THUMB_FRAME) s.thumbP = jpeg(smallCopy(0.5), 0.8);
+    // Photos: one every photoGap seconds, straight from the picture being recorded (frame included).
+    const el = (performance.now() - s.recStart) / 1000;
+    if (s.snapAt < s.snapTimes.length && el >= s.snapTimes[s.snapAt]) { s.snapAt++; s.snaps.push(jpeg(stage)); }
   }
   requestAnimationFrame(render);
 }
@@ -299,17 +313,9 @@ function calFit() {
 }
 function calLoop() {
   if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
-    let n = 0;
-    const cb = (now) => { if (settings.stab !== 'off') { try { calFrame(performance.now()); } catch (e) { console.warn('calibration', e); } } cam.requestVideoFrameCallback(cb); };
+    const cb = () => { if (settings.stab !== 'off' && s.phase === 'recording') { try { calFrame(performance.now()); } catch (e) { console.warn('calibration', e); } } cam.requestVideoFrameCallback(cb); };
     cam.requestVideoFrameCallback(cb);
   }
-}
-// The same correction for the replay: looked up by time since the recording started.
-function stabAtRec(sec) {
-  const log = s.stabLog || [];
-  let best = null;
-  for (const e of log) { if (e[0] > sec) break; best = e[1]; }
-  return best;
 }
 // Exposed so the app can be tested without a real gyroscope.
 window.__booth = { setRate: (v) => { s.rate = v; }, state: s };
@@ -339,90 +345,35 @@ function pickMime() {
 }
 function startRecording(manual) {
   if (s.phase === 'recording') return;
+  if (!s.audioTrack || s.audioTrack.readyState !== 'live') { needRestart(); return; } // never record without sound
   s.manual = !!manual; // manual recordings run until Stop (or the time limit), not until the arm stops
   const out = stage.captureStream(FPS);
-  if (s.audioTrack) out.addTrack(s.audioTrack);
+  out.addTrack(s.audioTrack);
   s.recMime = pickMime();
   s.chunks = [];
   s.recorder = new MediaRecorder(out, { ...(s.recMime && { mimeType: s.recMime }), videoBitsPerSecond: 8_000_000 });
   s.recorder.ondataavailable = (e) => e.data && e.data.size && s.chunks.push(e.data);
   s.recorder.onstop = finishRecording;
   s.recorder.start(1000);
-  // A second recorder keeps the plain camera, for the slow-motion replay and the photos.
-  s.raw = null; s.rawChunks = []; s.stabLog = []; s.frameNo = 0; s.thumbP = null; s.snaps = []; s.snapAt = 0; s.replay = null;
-  try {
-    const camTrack = s.stream && s.stream.getVideoTracks()[0];
-    if (camTrack) {
-      s.raw = new MediaRecorder(new MediaStream([camTrack]), { ...(s.recMime && { mimeType: s.recMime }), videoBitsPerSecond: 12_000_000 });
-      s.raw.ondataavailable = (e) => e.data && e.data.size && s.rawChunks.push(e.data);
-      s.raw.start(1000);
-    }
-  } catch (e) { console.warn('no raw recorder', e); s.raw = null; }
+  s.frameNo = 0; s.thumbP = null; s.snaps = []; s.snapAt = 0; s.snapTimes = snapTimesFor(settings.max + 1);
   s.recStart = performance.now();
   setPhase('recording');
   if (navigator.vibrate) navigator.vibrate(80);
 }
 function stopRecording() {
-  if (s.phase !== 'recording' || s.replay) return;
-  s.liveDur = (performance.now() - s.recStart) / 1000;
-  const raw = s.raw;
-  if (!raw || raw.state !== 'recording') { setPhase('cooldown'); s.recorder.stop(); return; }
-  const slow = settings.slowmo !== 'off';
-  if (slow) { s.replay = 'pending'; $('#status').textContent = 'SLOW-MO'; if (s.audioTrack) s.audioTrack.enabled = false; }
-  else setPhase('cooldown');
-  raw.onstop = () => {
-    s.rawBlob = new Blob(s.rawChunks, { type: (raw.mimeType || 'video/mp4').split(';')[0] });
-    if (slow) startReplay(); // the main recorder keeps going: the replay is part of the same video
-    else s.recorder.stop();
-  };
-  raw.stop();
-}
-// Play the plain camera recording back at half speed into the recorded canvas.
-function startReplay() {
-  const rv = document.createElement('video');
-  rv.muted = true; rv.playsInline = true; rv.src = URL.createObjectURL(s.rawBlob);
-  s.snapTimes = snapTimesFor(s.liveDur);
-  let done = false;
-  const end = () => {
-    if (done) return; done = true; clearTimeout(safety);
-    s.replay = null; URL.revokeObjectURL(rv.src);
-    if (s.audioTrack) s.audioTrack.enabled = true;
-    setPhase('cooldown'); s.recorder.stop();
-  };
-  const safety = setTimeout(end, (s.liveDur / SLOW + 8) * 1000);
-  rv.onended = end; rv.onerror = end;
-  rv.play().then(() => { rv.playbackRate = SLOW; s.replay = rv; }).catch(end);
-}
-// Photos when there was no replay: play a recording back quickly, off screen, and take the stills.
-async function photosFromVideo(blob, dur, overlay) {
-  const rv = document.createElement('video'); rv.muted = true; rv.playsInline = true; rv.src = URL.createObjectURL(blob);
-  const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d');
-  const times = snapTimesFor(dur), out = [];
-  if (!overlay) s.finalSrc = rv; // already has the frame and mirroring
-  try {
-    await rv.play(); rv.playbackRate = 2;
-    await new Promise((res) => {
-      const t = setTimeout(res, (dur / 2 + 6) * 1000);
-      const loop = () => {
-        while (out.length < times.length && rv.currentTime >= times[out.length]) { drawScene(cx, rv, overlay, overlay ? stabAtRec(rv.currentTime) : null); out.push(jpeg(c)); }
-        if (rv.ended || out.length >= times.length) { clearTimeout(t); res(); } else requestAnimationFrame(loop);
-      };
-      rv.onended = () => { clearTimeout(t); res(); };
-      loop();
-    });
-  } catch (e) { console.warn('photos', e); }
-  rv.pause(); URL.revokeObjectURL(rv.src); s.finalSrc = null;
-  return (await Promise.all(out)).filter(Boolean);
+  if (s.phase !== 'recording') return;
+  if (!s.snaps.length) s.snaps.push(jpeg(stage)); // very short recording: at least one photo
+  setPhase('cooldown'); // until the arm stops; changed again in finishRecording if previewing
+  s.recorder.stop();
 }
 async function finishRecording() {
   const type = (s.recorder.mimeType || s.recMime || 'video/mp4').split(';')[0];
   const blob = new Blob(s.chunks, { type });
   const dur = (performance.now() - s.recStart) / 1000;
   ensureEvent();
-  let photos = (await Promise.all(s.snaps || [])).filter(Boolean);
-  if (photos.length < snapTimesFor(s.liveDur || dur).length) photos = s.rawBlob && s.raw ? await photosFromVideo(s.rawBlob, s.liveDur || dur, true) : await photosFromVideo(blob, dur, false);
+  const photos = (await Promise.all(s.snaps || [])).filter(Boolean);
   const thumb = s.thumbP ? await s.thumbP : null;
-  s.rawBlob = null; s.snaps = [];
+  s.snaps = [];
   const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur, thumb, photos, event: settings.eventName,
     eventId: settings.eventId, eventStarted: settings.eventStarted,
     upload: 'pending', tries: 0, emails: [] };
@@ -766,13 +717,11 @@ function bindSettings() {
     el.addEventListener('input', () => { settings[key] = parse(el.value); saveSettings(); show(); onSettingChange(key); });
   };
   bind('#setCamera', 'camera');
-  bind('#setAudio', 'audio', (v) => v === '1');
   bind('#setStart', 'start', Number, { id: '#vStart', fmt: (v) => v + '°/s' });
   bind('#setStop', 'stop', Number, { id: '#vStop', fmt: (v) => v + '°/s' });
   bind('#setMode', 'mode');
   bind('#setMax', 'max', Number, { id: '#vMax', fmt: (v) => v + ' s' });
   bind('#setAfter', 'after');
-  bind('#setSlowmo', 'slowmo');
   bind('#setStab', 'stab');
   bind('#setPhotoGap', 'photoGap', Number);
   bind('#frameFit', 'frameFit');
@@ -788,8 +737,8 @@ function bindSettings() {
   showEvent();
 }
 async function onSettingChange(key) {
-  if ((key === 'camera' || key === 'audio') && s.stream && s.phase !== 'recording') {
-    try { await startCamera(); } catch (e) { toast('Camera error: ' + e.message, 4000); }
+  if (key === 'camera' && s.stream && s.phase !== 'recording') {
+    try { await startCamera(); } catch (e) { toast(cameraHelp(e), 8000); }
   }
   if (key === 'frameFit') loadFrameBlob(await kvGet('frame'));
   if (['cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].includes(key)) {
@@ -806,7 +755,7 @@ $('#btnStart').onclick = async () => {
     $('#splash').hidden = true;
     keepAwake();
   } catch (e) {
-    $('#splashErr').textContent = 'Camera error: ' + e.message + '. On iPhone use Safari over https, and allow camera access.';
+    $('#splashErr').textContent = cameraHelp(e);
   }
 };
 $('#btnArm').onclick = () => {

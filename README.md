@@ -52,7 +52,7 @@ The iPad keeps a copy of every video the booth phone records, old ones included,
 2. Open the booth app on the iPhone. Both must be open and online at the same time. The phone finds the iPad by itself; ⚙︎ → Share station shows "Connected to the iPad ✓".
 3. The phone sends every video the iPad doesn't have yet, oldest first. A new recording appears on the iPad a few seconds after the spin. Tap **Save / AirDrop** to keep or send one.
 
-Every recording: the spin at normal speed, then the same spin replayed at half speed, in one video (⚙︎ → Slow-motion replay can turn this off). The phone also takes photos during the spin, one every second by default (⚙︎ → Photos: ½, 1 or 2 seconds), up to 20, with the frame on top. The iPad shows each video as a still (its 5th frame) and plays it when tapped.
+Every recording is a normal-speed video with sound. The phone also takes photos during the spin, one every second by default (⚙︎ → Photos: ½, 1 or 2 seconds), up to 20, with the frame on top. The iPad shows each video as a still (its 5th frame) and plays it when tapped. Camera and microphone are both required: the booth won't start without them, and if iOS stops them (a call, the app in the background) it asks you to tap Start again.
 
 Stabilizer (⚙︎ → Stabilizer, Normal by default): the gyroscope measures the shake and each frame is moved back by it, with a small zoom to keep the edges filled. The steady turn of the arm is kept. It calibrates itself on each phone (camera delay, direction, strength) while the arm moves, so the first spins after installing are less steady than later ones. Strong zooms in more.
 

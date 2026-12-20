@@ -33,7 +33,7 @@
       </div>
       <button id="btnStart" class="primary big">Start booth</button>
       <p id="splashErr" class="err"></p>
-      <p class="hint">Allow <b>Camera</b> and <b>Motion &amp; Orientation</b> when asked.</p>
+      <p class="hint">Allow <b>Camera</b>, <b>Microphone</b> and <b>Motion &amp; Orientation</b> when asked. All three are needed.</p>
     </div>
   </section>
 
@@ -83,7 +83,6 @@
       <label>Camera
         <select id="setCamera"><option value="environment">Back (best quality)</option><option value="user">Front</option></select>
       </label>
-      <label>Record sound <select id="setAudio"><option value="1">On</option><option value="0">Off</option></select></label>
       <label>Start when spin is over <span class="v" id="vStart"></span>
         <input id="setStart" type="range" min="10" max="120" step="5">
       </label>
@@ -101,9 +100,6 @@
       </label>
       <label>Photos (up to 20 per spin)
         <select id="setPhotoGap"><option value="1">One every 1 second</option><option value="0.5">One every ½ second</option><option value="2">One every 2 seconds</option></select>
-      </label>
-      <label>Slow-motion replay
-        <select id="setSlowmo"><option value="half">Normal speed, then half-speed replay</option><option value="off">Off (normal speed only)</option></select>
       </label>
       <label>After recording
         <select id="setAfter"><option value="rearm">Save and re-arm automatically</option><option value="preview">Show the video, wait for me</option></select>

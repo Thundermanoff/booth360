@@ -212,6 +212,43 @@ function render() {
 }
 
 /* ---------- frame overlay ---------- */
+// Ready-made frames (frames/<id>.webp, preview frames/<id>-s.webp).
+const FRAMES = [
+  ['grinch', 'Brunch with the Grinch'], ['candy-cane', 'Candy Cane Christmas'], ['winter-wonderland', 'Winter Wonderland'],
+  ['feliz-navidad', 'Feliz Navidad'], ['santas-nice-list', "Santa's Nice List"], ['christmas-river', 'Christmas on the River'],
+  ['peoria-downtown', 'Peoria Downtown'],
+];
+async function frameGrid() {
+  const cur = (await kvGet('frameId')) || ((await kvGet('frame')) ? 'custom' : 'none');
+  const g = $('#frameGrid'); g.innerHTML = '';
+  const add = (id, label, img) => {
+    const b = document.createElement('button');
+    b.className = (img ? '' : 'none ') + (id === cur ? 'on' : ''); b.title = label; b.setAttribute('aria-label', label);
+    if (img) { const i = new Image(); i.src = img; i.alt = label; b.append(i); } else b.textContent = label;
+    b.onclick = () => chooseFrame(id);
+    g.append(b);
+  };
+  add('none', 'No frame');
+  for (const [id, label] of FRAMES) add(id, label, `frames/${id}-s.webp`);
+  if (cur === 'custom') {
+    const b = await kvGet('frame');
+    if (b) { if (s.frameUrl) URL.revokeObjectURL(s.frameUrl); s.frameUrl = URL.createObjectURL(b); add('custom', 'Your upload', s.frameUrl); }
+  }
+}
+async function chooseFrame(id) {
+  try {
+    if (id === 'none') { await kvDel('frame'); s.frame = null; $('#frameWarn').textContent = ''; }
+    else if (id !== 'custom') {
+      const r = await fetch(`frames/${id}.webp`); if (!r.ok) throw new Error('not found');
+      const b = await r.blob(); await loadFrameBlob(b); await kvSet('frame', b);
+      settings.frameFit = 'stretch'; saveSettings(); $('#frameFit').value = 'stretch';
+    }
+    await kvSet('frameId', id);
+    const f = FRAMES.find((x) => x[0] === id);
+    toast(id === 'none' ? 'No frame' : (f ? f[1] : 'Your frame') + ' ✓');
+  } catch (e) { toast('Could not load that frame: ' + e.message, 4000); }
+  frameGrid();
+}
 async function loadFrameBlob(blob) {
   if (!blob) { s.frame = null; return; }
   s.frame = await createImageBitmap(blob);
@@ -796,16 +833,15 @@ $('#btnRec').onclick = () => {
   if (s.phase === 'recording') stopRecording();
   else startRecording(true);
 };
-$('#btnFrame').onclick = () => openSheet('sheetFrame');
+$('#btnFrame').onclick = () => { frameGrid(); openSheet('sheetFrame'); };
 $('#btnSettings').onclick = () => openSheet('sheetSettings');
 $('#btnGallery').onclick = () => openSheet('sheetGallery');
 $('#frameFile').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { await loadFrameBlob(f); await kvSet('frame', f); toast('Frame added'); }
+  try { await loadFrameBlob(f); await kvSet('frame', f); await kvSet('frameId', 'custom'); toast('Frame added'); frameGrid(); }
   catch (err) { toast('Could not read that image: ' + err.message, 4000); }
   e.target.value = '';
 };
-$('#frameRemove').onclick = async () => { await kvDel('frame'); s.frame = null; $('#frameWarn').textContent = ''; toast('Frame removed'); };
 $('#pvNext').onclick = closePreview;
 
 (async function init() {

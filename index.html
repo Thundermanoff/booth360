@@ -59,7 +59,10 @@
   <!-- Frame sheet -->
   <section id="sheetFrame" class="sheet" hidden>
     <div class="sheet-head"><h2>Frame overlay</h2><button class="close">Done</button></div>
-    <p class="hint">Upload a PNG with a transparent middle. Best size: <b>1080 × 1920</b> (portrait). It is drawn on top of the whole video.</p>
+    <p class="hint">Tap a frame to use it. It is drawn on top of every video and photo.</p>
+    <div id="frameGrid" class="framegrid"></div>
+    <h3>Your own frame</h3>
+    <p class="hint">A PNG with a transparent middle, best size <b>1080 × 1920</b> (portrait).</p>
     <label class="primary filebtn">Upload image<input id="frameFile" type="file" accept="image/png,image/webp,image/*"></label>
     <div class="row">
       <label>Fit
@@ -73,8 +76,7 @@
       <label>Opacity <input id="frameOpacity" type="range" min="10" max="100" value="100"></label>
     </div>
     <p id="frameWarn" class="err"></p>
-    <button id="frameRemove" class="danger">Remove frame</button>
-  </section>
+      </section>
 
   <!-- Settings sheet -->
   <section id="sheetSettings" class="sheet" hidden>

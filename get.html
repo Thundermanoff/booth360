@@ -18,6 +18,9 @@
   .btn { display: block; width: 100%; margin-top: 16px; padding: 16px; border-radius: 14px; border: 0; font: inherit; font-weight: 700; color: #fff; background: #2d9cff; }
   .hint { color: #999; font-size: 14px; margin-top: 14px; }
   .err { color: #ff6b6b; }
+  h2 { margin: 28px 0 0; font-size: 22px; }
+  #photos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 14px; }
+  #photos img { width: 100%; aspect-ratio: 9/16; object-fit: cover; border-radius: 8px; background: #000; }
   .bar { height: 10px; border-radius: 5px; background: #ffffff1f; overflow: hidden; margin: 18px 0 8px; }
   .bar i { display: block; height: 100%; width: 0; background: #2d9cff; transition: width .2s; }
 </style>
@@ -34,6 +37,12 @@
     <video id="vid" playsinline controls loop autoplay muted></video>
     <button class="btn" id="save" type="button">Save video</button>
     <p class="hint">On iPhone: tap <b>Save video</b>, then <b>Save Video</b> in the menu to put it in Photos.</p>
+    <div id="photoBox" hidden>
+      <h2>Your photos</h2>
+      <button class="btn" id="savePhotos" type="button">Save all photos</button>
+      <div id="photos"></div>
+      <p class="hint">Tap a photo to save just that one.</p>
+    </div>
   </div>
   <p id="err" class="err" hidden></p>
   <button class="btn" id="retry" type="button" hidden>Try again</button>
@@ -53,13 +62,23 @@
     timeout: 'This is taking too long. Please check your internet connection and try again.',
     network: 'The connection to the booth was lost. Please try again.',
   };
-  let file = null;
+  let file = null, photoFiles = [];
+  async function share(files) {
+    try {
+      if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files });
+      else for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
+    } catch (_) { /* cancelled */ }
+  }
   async function load() {
     $('err').hidden = true; $('retry').hidden = true; $('loading').hidden = false; $('bar').style.width = '0';
     $('msg').textContent = 'Getting your video from the booth…';
     try {
-      const blob = await BoothLink.guest(id, key, (f) => { $('bar').style.width = Math.round(f * 100) + '%'; $('msg').textContent = 'Downloading… ' + Math.round(f * 100) + '%'; });
-      file = new File([blob], 'booth360-' + id + '.mp4', { type: blob.type || 'video/mp4' });
+      const got = await BoothLink.guest(id, key, (f) => { $('bar').style.width = Math.round(f * 100) + '%'; $('msg').textContent = 'Downloading… ' + Math.round(f * 100) + '%'; });
+      file = new File([got.video], 'booth360-' + id + '.mp4', { type: got.video.type || 'video/mp4' });
+      photoFiles = got.photos.map((b, i) => new File([b], 'booth360-' + id + '-' + String(i + 1).padStart(2, '0') + '.jpg', { type: 'image/jpeg' }));
+      const box = $('photos'); box.textContent = '';
+      photoFiles.forEach((f) => { const img = document.createElement('img'); img.alt = 'Photo'; img.src = URL.createObjectURL(f); img.onclick = () => share([f]); box.appendChild(img); });
+      $('photoBox').hidden = !photoFiles.length;
       $('vid').src = URL.createObjectURL(file);
       $('loading').hidden = true; $('ready').hidden = false;
     } catch (e) {
@@ -68,13 +87,8 @@
     }
   }
   $('retry').onclick = load;
-  $('save').onclick = async () => {
-    if (!file) return;
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); }
-    } catch (_) { /* cancelled */ }
-  };
+  $('save').onclick = () => file && share([file]);
+  $('savePhotos').onclick = () => photoFiles.length && share(photoFiles);
   if (ok) load();
   else { $('loading').hidden = true; $('err').hidden = false; $('err').textContent = 'This link is incomplete. Please scan the QR code again.'; }
 }

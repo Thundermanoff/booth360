@@ -59,10 +59,16 @@
     return [...map.values()].sort((a, b) => (a.key === OLD) - (b.key === OLD) || b.started - a.started);
   }
 
+  // Thumbnail ('t', the video's 5th frame) and photos ('p0'..'p19') arrive just before their video.
+  const extraKey = (vid, k) => vid + '-' + k;
+  const extras = (vid) => idb('readonly', (o) => o.getAllKeys(IDBKeyRange.bound(vid + '-', vid + '-~')));
+  async function onExtra(id, k, blob) { await idb('readwrite', (o) => o.put(blob, extraKey('local-' + id, k))); }
   async function onVideo(meta, blob) {
     const id = 'local-' + meta.id;
     await idb('readwrite', (o) => o.put(blob, id));
-    const v = { local: true, id, k: (videos.get(id) || {}).k || newKey(), e: String(meta.e || '').slice(0, 80), at: Number(meta.at) || Number(meta.id),
+    const ex = await extras(id);
+    const v = { local: true, id, k: (videos.get(id) || {}).k || newKey(), thumb: ex.includes(extraKey(id, 't')) || undefined,
+      photos: ex.filter((x) => /-p\d+$/.test(x)).length || undefined, e: String(meta.e || '').slice(0, 80), at: Number(meta.at) || Number(meta.id),
       ev: /^[A-Za-z0-9_-]{1,80}$/.test(meta.ev || '') ? meta.ev : undefined, es: Number(meta.es) || undefined };
     const isNew = !videos.has(id);
     videos.set(id, v); save();
@@ -111,7 +117,19 @@
   async function guestBlob(id, key) {
     const v = videos.get('local-' + id);
     if (!v || v.k !== key) return null;
-    return idb('readonly', (o) => o.get(v.id));
+    const video = await idb('readonly', (o) => o.get(v.id));
+    const photos = [];
+    for (let i = 0; i < (v.photos || 0); i++) { const b = await idb('readonly', (o) => o.get(extraKey(v.id, 'p' + i))); if (b) photos.push(b); }
+    return { video, photos };
+  }
+  // The still shown for a video: its 5th frame, made on the phone while recording.
+  async function thumbUrl(v) {
+    if (!v.thumb) return '';
+    const k = extraKey(v.id, 't');
+    if (urls.has(k)) return urls.get(k);
+    const b = await idb('readonly', (o) => o.get(k));
+    if (!b) return '';
+    const u = URL.createObjectURL(b); urls.set(k, u); return u;
   }
 
   let currentBlob = null;
@@ -123,9 +141,12 @@
     if (fresh) setTimeout(() => vid.classList.remove('fresh'), 4000);
     renderStrip();
     drawQR($('#qr'), guestUrl(v));
-    vid.src = await localUrl(v.id);
+    $('#photoNote').textContent = v.photos ? 'Video + ' + v.photos + ' photos' : '';
+    // Show the still (5th frame); the video plays only when someone taps it.
+    vid.pause(); vid.poster = await thumbUrl(v);
+    vid.src = (await localUrl(v.id)) + (v.thumb ? '' : '#t=0.17');
+    $('#playerBox').classList.remove('playing');
     idb('readonly', (o) => o.get(v.id)).then((b) => { if (current === v) currentBlob = b; });
-    vid.play().catch(() => {});
   }
   // Save to Photos / AirDrop from the iPad's share sheet.
   $('#btnSaveLocal').onclick = async () => {
@@ -139,15 +160,22 @@
 
   $('#btnDelete').onclick = async () => {
     const v = current; if (!v || !confirm('Delete this video from the iPad?')) return;
-    await idb('readwrite', (o) => o.delete(v.id));
+    await idb('readwrite', (o) => { o.delete(IDBKeyRange.bound(v.id + '-', v.id + '-~')); return o.delete(v.id); });
     videos.delete(v.id); save();
     deleted.add(v.id.replace('local-', '')); localStorage.setItem('booth360.station.deleted', JSON.stringify([...deleted]));
     const next = sorted().find((x) => eventKey(x) === currentEvent) || sorted()[0];
     if (next) openEvent(eventKey(next), next, false); else openEvent(null, null, false);
   };
+  $('#playerBox').onclick = () => {
+    const vid = $('#vid');
+    if (vid.paused) { vid.play().catch(() => {}); $('#playerBox').classList.add('playing'); }
+    else { vid.pause(); $('#playerBox').classList.remove('playing'); }
+  };
   function thumbEl(v) {
+    if (v.thumb) { const img = document.createElement('img'); img.alt = ''; thumbUrl(v).then((u) => { img.src = u; }); return img; }
+    // Videos from before thumbnails: show the frame at 5/30 s.
     const el = document.createElement('video'); el.muted = true; el.playsInline = true; el.preload = 'metadata';
-    localUrl(v.id).then((u) => { if (u) el.src = u + '#t=0.5'; });
+    localUrl(v.id).then((u) => { if (u) el.src = u + '#t=0.17'; });
     return el;
   }
   function renderStrip() {
@@ -202,7 +230,7 @@
   // --- the link to the booth phone ---
   const setConn = (st, text) => { $('#conn').className = st === 'linked' || st === 'ready' ? 'live' : st === 'away' ? 'down' : ''; $('#conn').textContent = text; };
   BoothLink.station({
-    ids: haveIds, video: onVideo, guestBlob, event: onEvent, status: setConn,
+    ids: haveIds, video: onVideo, extra: onExtra, guestBlob, event: onEvent, status: setConn,
     progress: (f) => { $('#conn').className = 'live'; $('#conn').textContent = 'Receiving video… ' + Math.round(f * 100) + '%'; },
   });
 

@@ -65,6 +65,9 @@ window.BoothLink = (() => {
     }
 
     async function sendOne(v) {
+      // Thumbnail and photos first, then the video; the iPad confirms once the video is in.
+      if (v.thumb) await streamBlob(conn, { t: 'extra', id: String(v.id), k: 't' }, v.thumb);
+      for (let i = 0; i < (v.photos || []).length; i++) await streamBlob(conn, { t: 'extra', id: String(v.id), k: 'p' + i }, v.photos[i]);
       await streamBlob(conn, { t: 'file', id: String(v.id), meta: v.meta }, v.blob);
       await new Promise((res, rej) => {
         const t = setTimeout(() => { waiters.delete(String(v.id)); rej(new Error('iPad did not confirm')); }, 60000);
@@ -104,7 +107,8 @@ window.BoothLink = (() => {
 
   /* ---------------- iPad side ---------------- */
   // api: { ids(): ids it already has, video(meta, blob) -> Promise, event(ev), progress(fraction), status(state, text),
-  //        guestBlob(id, key) -> Promise<Blob|null>: a guest who scanned a video's QR code asks for it }
+  //        extra(id, k, blob): its thumbnail ('t') or a photo ('p0'..), sent just before the video,
+  //        guestBlob(id, key) -> Promise<{video, photos}|null>: a guest who scanned a video's QR code asks for it }
   function station(api) {
     let peer = null, timer = 0;
     const status = (st, text) => api.status && api.status(st, text);
@@ -131,17 +135,23 @@ window.BoothLink = (() => {
       c.on('data', async (d) => {
         if (typeof d === 'string') {
           let m; try { m = JSON.parse(d); } catch (_) { return; }
-          if (m.t === 'file' && /^\d{1,20}$/.test(m.id) && m.size > 0 && m.size < 500e6) { cur = m; parts = []; got = 0; }
+          const okExtra = m.t === 'extra' && /^(t|p\d{1,2})$/.test(m.k || '');
+          if ((m.t === 'file' || okExtra) && /^\d{1,20}$/.test(m.id) && m.size > 0 && m.size < 500e6) { cur = m; parts = []; got = 0; }
           if (m.t === 'event') api.event && api.event(m);
           return;
         }
         if (!cur) return;
         parts.push(d); got += d.byteLength;
-        api.progress && api.progress(got / cur.size);
+        if (cur.t === 'file') api.progress && api.progress(got / cur.size);
         if (got >= cur.size) finish();
       });
       async function finish() {
         const m = cur; cur = null;
+        if (m.t === 'extra') {
+          const blob = new Blob(parts, { type: 'image/jpeg' }); parts = [];
+          try { await api.extra(m.id, m.k, blob); } catch (e) { console.warn('could not save photo', e); }
+          return;
+        }
         const blob = new Blob(parts, { type: /^video\/[\w.+-]+$/.test(m.type) ? m.type : 'video/mp4' }); parts = [];
         try { await api.video({ ...(m.meta || {}), id: m.id }, blob); c.send(JSON.stringify({ t: 'got', id: m.id })); }
         catch (e) { console.warn('could not save video', e); }
@@ -154,9 +164,13 @@ window.BoothLink = (() => {
       c.on('data', async (d) => {
         let m; try { m = JSON.parse(d); } catch (_) { return; }
         if (m.t !== 'get' || !/^\d{1,20}$/.test(m.id || '') || !/^[a-z0-9]{8,32}$/.test(m.k || '')) return;
-        const blob = await api.guestBlob(m.id, m.k).catch(() => null);
-        if (!blob) { c.send(JSON.stringify({ t: 'nope' })); return; }
-        try { await streamBlob(c, { t: 'file', id: m.id }, blob); } catch (_) { /* guest left */ }
+        const got = await api.guestBlob(m.id, m.k).catch(() => null);
+        if (!got || !got.video) { c.send(JSON.stringify({ t: 'nope' })); return; }
+        const photos = got.photos || [];
+        try {
+          await streamBlob(c, { t: 'file', id: m.id, photos: photos.length }, got.video);
+          for (let i = 0; i < photos.length; i++) await streamBlob(c, { t: 'extra', id: m.id, k: 'p' + i }, photos[i]);
+        } catch (_) { /* guest left */ }
       });
       setTimeout(() => { try { c.close(); } catch (_) {} }, 10 * 60_000);
     }
@@ -165,11 +179,12 @@ window.BoothLink = (() => {
   }
 
   /* ---------------- guest side (get.html) ---------------- */
-  // Download one video from the iPad station. Resolves with the Blob.
+  // Download one video (and its photos) from the iPad station. Resolves with { video, photos }.
   function guest(id, key, progress) {
     return new Promise((resolve, reject) => {
       const peer = new Peer(OPTS);
-      let done = false, cur = null, parts = [], got = 0;
+      let done = false, cur = null, parts = [], got = 0, video = null, want = 0;
+      const photos = [];
       const fail = (msg) => { if (done) return; done = true; clearTimeout(t); try { peer.destroy(); } catch (_) {} reject(new Error(msg)); };
       let t = 0; const arm = (ms) => { clearTimeout(t); t = setTimeout(() => fail('timeout'), ms); };
       arm(45000); // to connect; then up to 30 s without data counts as lost
@@ -181,13 +196,19 @@ window.BoothLink = (() => {
           if (typeof d === 'string') {
             let m; try { m = JSON.parse(d); } catch (_) { return; }
             if (m.t === 'nope') fail('not-found');
-            if (m.t === 'file') { cur = m; parts = []; got = 0; arm(30000); }
+            if (m.t === 'file') { cur = m; want = Math.min(Number(m.photos) || 0, 40); parts = []; got = 0; arm(30000); }
+            if (m.t === 'extra' && video) { cur = m; parts = []; got = 0; arm(30000); }
             return;
           }
           if (!cur) return;
-          parts.push(d); got += d.byteLength; arm(30000); progress && progress(got / cur.size);
-          if (got >= cur.size && !done) {
-            done = true; clearTimeout(t); resolve(new Blob(parts, { type: /^video\/[\w.+-]+$/.test(cur.type) ? cur.type : 'video/mp4' }));
+          parts.push(d); got += d.byteLength; arm(30000);
+          if (cur.t === 'file') progress && progress(got / cur.size);
+          if (got < cur.size || done) return;
+          if (cur.t === 'file') video = new Blob(parts, { type: /^video\/[\w.+-]+$/.test(cur.type) ? cur.type : 'video/mp4' });
+          else photos.push(new Blob(parts, { type: 'image/jpeg' }));
+          cur = null; parts = [];
+          if (video && photos.length >= want) {
+            done = true; clearTimeout(t); resolve({ video, photos });
             setTimeout(() => { try { peer.destroy(); } catch (_) {} }, 1000);
           }
         });

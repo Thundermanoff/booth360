@@ -7,13 +7,16 @@ const W = 1080, H = 1920, FPS = 30;
 const $ = (s) => document.querySelector(s);
 const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
-const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm',
+const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', slowmo: 'half',
   frameFit: 'stretch', frameOpacity: 100,
   eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', 
   eventId: '', eventStarted: 0 };
 const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigger
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
 const REARM_QUIET_MS = 1500; // arm must be still this long before re-arming
+const SLOW = 0.5;            // slow-motion replay speed
+const SNAPS = 20;            // photos taken from every recording
+const THUMB_FRAME = 5;       // the iPad's thumbnail is this frame of the video
 
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('booth360.settings') || '{}') };
 const saveSettings = () => localStorage.setItem('booth360.settings', JSON.stringify(settings));
@@ -84,6 +87,7 @@ function updateMeter() {
   $('#meterStart').style.left = Math.min(100, (settings.start / max) * 100) + '%';
   $('#meterVal').textContent = Math.round(s.rate) + '°/s';
   if (s.phase === 'recording') {
+    if (s.replay) { $('#status').textContent = 'SLOW-MO REPLAY'; return; }
     const sec = Math.floor((performance.now() - s.recStart) / 1000);
     $('#status').textContent = 'REC ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
   }
@@ -93,7 +97,7 @@ function updateMeter() {
 async function startCamera() {
   if (s.stream) s.stream.getTracks().forEach((t) => t.stop());
   const stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: settings.camera, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: FPS } },
+    video: { facingMode: settings.camera, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } }, // 60 fps makes the slow-motion replay smooth
     audio: settings.audio ? { echoCancellation: false, noiseSuppression: false } : false,
   });
   s.stream = stream;
@@ -103,7 +107,7 @@ async function startCamera() {
 }
 
 /* ---------- render loop: camera + frame -> canvas ---------- */
-function drawFrameImage() {
+function drawFrameImage(ctx) {
   const f = s.frame; if (!f) return;
   ctx.globalAlpha = settings.frameOpacity / 100;
   const fw = f.width, fh = f.height;
@@ -117,18 +121,36 @@ function drawFrameImage() {
   }
   ctx.globalAlpha = 1;
 }
-function render() {
-  const vw = cam.videoWidth, vh = cam.videoHeight;
+// Camera (or the slow-motion replay of the raw camera) + frame image, into a 1080x1920 canvas.
+function drawScene(ctx, src, overlay = true) {
+  const vw = src.videoWidth, vh = src.videoHeight;
   if (vw && vh) {
     const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc; // cover
-    const mirror = settings.camera === 'user';
+    const mirror = settings.camera === 'user' && src !== s.finalSrc;
     if (mirror) { ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(cam, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
     if (mirror) ctx.restore();
   } else {
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   }
-  drawFrameImage();
+  if (overlay) drawFrameImage(ctx);
+}
+const jpeg = (canvas, q = 0.85) => new Promise((res) => canvas.toBlob(res, 'image/jpeg', q));
+function smallCopy(scale) {
+  const c = document.createElement('canvas'); c.width = W * scale; c.height = H * scale;
+  c.getContext('2d').drawImage(stage, 0, 0, c.width, c.height); return c;
+}
+function render() {
+  const rv = s.replay;
+  if (rv === 'pending') { /* hold the last frame while the replay loads */ }
+  else if (rv) {
+    drawScene(ctx, rv);
+    // Photos: SNAPS stills spread evenly over the spin, taken from the replay (with the frame on top).
+    while (s.snapAt < SNAPS && rv.currentTime >= s.snapTimes[s.snapAt]) { s.snapAt++; s.snaps.push(jpeg(stage)); }
+  } else {
+    drawScene(ctx, cam);
+    if (s.phase === 'recording' && ++s.frameNo === THUMB_FRAME) s.thumbP = jpeg(smallCopy(0.5), 0.8);
+  }
   requestAnimationFrame(render);
 }
 
@@ -198,21 +220,83 @@ function startRecording(manual) {
   s.recorder.ondataavailable = (e) => e.data && e.data.size && s.chunks.push(e.data);
   s.recorder.onstop = finishRecording;
   s.recorder.start(1000);
+  // A second recorder keeps the plain camera, for the slow-motion replay and the photos.
+  s.raw = null; s.rawChunks = []; s.frameNo = 0; s.thumbP = null; s.snaps = []; s.snapAt = 0; s.replay = null;
+  try {
+    const camTrack = s.stream && s.stream.getVideoTracks()[0];
+    if (camTrack) {
+      s.raw = new MediaRecorder(new MediaStream([camTrack]), { ...(s.recMime && { mimeType: s.recMime }), videoBitsPerSecond: 12_000_000 });
+      s.raw.ondataavailable = (e) => e.data && e.data.size && s.rawChunks.push(e.data);
+      s.raw.start(1000);
+    }
+  } catch (e) { console.warn('no raw recorder', e); s.raw = null; }
   s.recStart = performance.now();
   setPhase('recording');
   if (navigator.vibrate) navigator.vibrate(80);
 }
 function stopRecording() {
-  if (s.phase !== 'recording') return;
-  setPhase('cooldown'); // until the arm stops; changed again in finishRecording if previewing
-  s.recorder.stop();
+  if (s.phase !== 'recording' || s.replay) return;
+  s.liveDur = (performance.now() - s.recStart) / 1000;
+  const raw = s.raw;
+  if (!raw || raw.state !== 'recording') { setPhase('cooldown'); s.recorder.stop(); return; }
+  const slow = settings.slowmo !== 'off';
+  if (slow) { s.replay = 'pending'; $('#status').textContent = 'SLOW-MO'; if (s.audioTrack) s.audioTrack.enabled = false; }
+  else setPhase('cooldown');
+  raw.onstop = () => {
+    s.rawBlob = new Blob(s.rawChunks, { type: (raw.mimeType || 'video/mp4').split(';')[0] });
+    if (slow) startReplay(); // the main recorder keeps going: the replay is part of the same video
+    else s.recorder.stop();
+  };
+  raw.stop();
+}
+// Play the plain camera recording back at half speed into the recorded canvas.
+function startReplay() {
+  const rv = document.createElement('video');
+  rv.muted = true; rv.playsInline = true; rv.src = URL.createObjectURL(s.rawBlob);
+  const step = s.liveDur / SNAPS;
+  s.snapTimes = Array.from({ length: SNAPS }, (_, i) => (i + 0.5) * step);
+  let done = false;
+  const end = () => {
+    if (done) return; done = true; clearTimeout(safety);
+    s.replay = null; URL.revokeObjectURL(rv.src);
+    if (s.audioTrack) s.audioTrack.enabled = true;
+    setPhase('cooldown'); s.recorder.stop();
+  };
+  const safety = setTimeout(end, (s.liveDur / SLOW + 8) * 1000);
+  rv.onended = end; rv.onerror = end;
+  rv.play().then(() => { rv.playbackRate = SLOW; s.replay = rv; }).catch(end);
+}
+// Photos when there was no replay: play a recording back quickly, off screen, and take the stills.
+async function photosFromVideo(blob, dur, overlay) {
+  const rv = document.createElement('video'); rv.muted = true; rv.playsInline = true; rv.src = URL.createObjectURL(blob);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d');
+  const times = Array.from({ length: SNAPS }, (_, i) => (i + 0.5) * dur / SNAPS), out = [];
+  if (!overlay) s.finalSrc = rv; // already has the frame and mirroring
+  try {
+    await rv.play(); rv.playbackRate = 2;
+    await new Promise((res) => {
+      const t = setTimeout(res, (dur / 2 + 6) * 1000);
+      const loop = () => {
+        while (out.length < SNAPS && rv.currentTime >= times[out.length]) { drawScene(cx, rv, overlay); out.push(jpeg(c)); }
+        if (rv.ended || out.length >= SNAPS) { clearTimeout(t); res(); } else requestAnimationFrame(loop);
+      };
+      rv.onended = () => { clearTimeout(t); res(); };
+      loop();
+    });
+  } catch (e) { console.warn('photos', e); }
+  rv.pause(); URL.revokeObjectURL(rv.src); s.finalSrc = null;
+  return (await Promise.all(out)).filter(Boolean);
 }
 async function finishRecording() {
   const type = (s.recorder.mimeType || s.recMime || 'video/mp4').split(';')[0];
   const blob = new Blob(s.chunks, { type });
   const dur = (performance.now() - s.recStart) / 1000;
   ensureEvent();
-  const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur, event: settings.eventName,
+  let photos = (await Promise.all(s.snaps || [])).filter(Boolean);
+  if (photos.length < SNAPS) photos = s.rawBlob && s.raw ? await photosFromVideo(s.rawBlob, s.liveDur || dur, true) : await photosFromVideo(blob, dur, false);
+  const thumb = s.thumbP ? await s.thumbP : null;
+  s.rawBlob = null; s.snaps = [];
+  const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur, thumb, photos, event: settings.eventName,
     eventId: settings.eventId, eventStarted: settings.eventStarted,
     upload: 'pending', tries: 0, emails: [] };
   try { await videoPut(v); } catch (err) { toast('Could not save video: ' + err.message, 4000); }
@@ -424,7 +508,7 @@ async function sendEmails(v) {
 let linkStatusWas = '';
 const link = BoothLink.phone({
   list: async () => (await videosAll()).sort((a, b) => a.id - b.id)
-    .map((v) => ({ id: v.id, blob: v.blob, meta: { e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 } })),
+    .map((v) => ({ id: v.id, blob: v.blob, thumb: v.thumb, photos: v.photos || [], meta: { e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 } })),
   sent: (id) => patchVideo(id, (r) => { r.stationSent = true; }),
   paused: () => s.phase === 'recording',
   status: (st, text) => {
@@ -561,6 +645,7 @@ function bindSettings() {
   bind('#setMode', 'mode');
   bind('#setMax', 'max', Number, { id: '#vMax', fmt: (v) => v + ' s' });
   bind('#setAfter', 'after');
+  bind('#setSlowmo', 'slowmo');
   bind('#frameFit', 'frameFit');
   bind('#frameOpacity', 'frameOpacity', Number);
   ['cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].forEach((k) => bind('#set_' + k, k, (x) => x.trim()));

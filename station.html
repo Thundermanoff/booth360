@@ -45,6 +45,11 @@
   main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 28px; min-height: 0; align-items: center; }
   .player { align-self: stretch; height: 100%; min-height: 0; display: flex; align-items: center; justify-content: center; }
   .player video { max-width: 100%; max-height: 100%; border-radius: 20px; background: #000; box-shadow: 0 0 0 4px #ffffff14; }
+  .player { position: relative; cursor: pointer; }
+  .player .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 96px; height: 96px; border-radius: 50%;
+    background: #000a; color: #fff; font-size: 44px; display: flex; align-items: center; justify-content: center; padding-left: 8px; pointer-events: none; }
+  .player.playing .play { display: none; }
+  #strip img, .evcard img { object-fit: cover; }
   .player video.fresh { box-shadow: 0 0 0 6px #2d9cff; }
   .panel { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
   .panel h2 { margin: 0; font-size: 30px; }
@@ -88,12 +93,13 @@
     </header>
     <main>
       <div class="idle" id="idle"><h2>Step on and spin!</h2><p>Your video will appear here a few seconds after the ride.</p></div>
-      <div class="player" id="playerBox" hidden><video id="vid" playsinline autoplay loop muted></video></div>
+      <div class="player" id="playerBox" hidden><video id="vid" playsinline loop muted preload="metadata"></video><span class="play">▶</span></div>
       <div class="panel" id="panel" hidden>
         <div id="panelLocal">
           <h2>Get your video</h2>
           <canvas id="qr"></canvas>
           <p class="sub2">Scan with your phone camera</p>
+          <p class="sub2" id="photoNote"></p>
           <div class="row2"><button id="btnSaveLocal" type="button" class="smallbtn">Save / AirDrop</button><button id="btnDelete" type="button" class="smallbtn">Delete</button></div>
         </div>
       </div>

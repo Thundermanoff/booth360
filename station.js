@@ -104,7 +104,7 @@
   }
 
   // The QR code opens get.html on the guest's phone, which downloads this one video from this iPad.
-  const guestUrl = (v) => { const u = new URL('get.html', location.href); u.search = ''; u.hash = v.id.replace('local-', '') + '.' + v.k; return u.href; };
+  const guestUrl = (v) => { const u = new URL('get.html', location.href); u.hash = ''; u.search = '?v=' + v.id.replace('local-', '') + '.' + v.k; return u.href; };
   function drawQR(canvas, text) {
     const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
     const n = qr.getModuleCount(), quiet = 4, cells = n + quiet * 2, px = Math.max(6, Math.floor(720 / cells));

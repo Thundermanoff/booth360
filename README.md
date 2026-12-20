@@ -11,7 +11,7 @@ A 360 photo-booth camera that runs as an iPhone web app.
 1. Open the site in **Safari** (it must be https).
 2. Share → **Add to Home Screen**, then open Booth360 from the home screen.
 3. Tap **Start booth** and allow Camera and Motion & Orientation.
-3b. **Lens** (⚙︎, back camera): Wide (1×) or Ultra-wide (0.5×) to fit more in. Uses the iPhone's ultra-wide camera when Safari offers it.
+3b. **Lens** (⚙︎): back camera Wide (1×) or Ultra-wide (0.5×), using the iPhone's ultra-wide camera when Safari offers it. Front camera Normal or Widest, which shows the camera's whole uncropped picture with dim bands above and below (where the frame's title and footer go).
 4. **Frame** → tap one of the ready-made frames (in `frames/`), or upload your own PNG with a transparent middle (best 1080×1920). `sample-frame.png` is an example. To add a ready-made frame: put `<name>.webp` and a small `<name>-s.webp` in `frames/`, and add it to `FRAMES` in `app.js` and `FILES` in `sw.js`.
 5. Mount the phone, tap **Arm**, and start the arm. Tune the start speed in ⚙︎ with the speed bar.
 

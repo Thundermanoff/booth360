@@ -15,6 +15,7 @@
   h1 { font-size: 26px; margin: 0 0 4px; }
   .sub { color: #aaa; margin: 0 0 16px; }
   video { width: 100%; max-height: 66vh; border-radius: 16px; background: #000; }
+  a.btn { text-decoration: none; text-align: center; box-sizing: border-box; }
   .btn { display: block; width: 100%; margin-top: 16px; padding: 16px; border-radius: 14px; border: 0; font: inherit; font-weight: 700; color: #fff; background: #2d9cff; }
   .hint { color: #999; font-size: 14px; margin-top: 14px; }
   .err { color: #ff6b6b; }
@@ -44,7 +45,7 @@
       <p class="hint">Tap a photo to save just that one.</p>
     </div>
   </div>
-  <p id="err" class="err" hidden></p>
+  <div id="err" class="err" hidden></div>
   <button class="btn" id="retry" type="button" hidden>Try again</button>
 </main>
 <script src="peerjs.min.js"></script>
@@ -54,7 +55,9 @@
   // The QR code on the booth's iPad points here with #<video id>.<secret key>.
   // The video comes straight from that iPad; it is never stored online.
   const $ = (s) => document.getElementById(s);
-  const [id, key] = location.hash.slice(1).split('.');
+  // ?v=<id>.<key> (new codes) or #<id>.<key> (older codes). Some phone scanners drop the # part.
+  const [id, key] = (new URLSearchParams(location.search).get('v') || location.hash.slice(1)).split('.');
+  const android = /Android/i.test(navigator.userAgent);
   const ok = /^\d{1,20}$/.test(id || '') && /^[a-z0-9]{8,32}$/.test(key || '');
   const errors = {
     'station-closed': 'The booth’s iPad isn’t reachable right now. Please make sure you scanned the code at the booth, then try again.',
@@ -65,11 +68,25 @@
   let file = null, photoFiles = [];
   async function share(files) {
     try {
-      if (navigator.canShare && navigator.canShare({ files })) await navigator.share({ files });
-      else for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
-    } catch (_) { /* cancelled */ }
+      // iPhone: the share sheet (Save Video / Save Image). Android: a normal download is more reliable.
+      if (!android && navigator.canShare && navigator.canShare({ files })) return await navigator.share({ files });
+    } catch (e) { if (e.name === 'AbortError') return; /* share failed: download instead */ }
+    for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); await new Promise((r) => setTimeout(r, 300)); }
+  }
+  // On Android, offer to open the same link in Chrome (a scanner's preview window or an old browser may not work).
+  function chromeLink() {
+    if (!android || /Chrome\//.test(navigator.userAgent) && !/SamsungBrowser|wv\)/.test(navigator.userAgent)) return '';
+    const u = location.href.replace(/^\w+:\/\//, ''), sch = location.protocol.replace(':', '');
+    return `<p><a class="btn" href="intent://${u}#Intent;scheme=${sch};package=com.android.chrome;end">Open in Chrome</a></p>`;
+  }
+  function showErr(text, detail) {
+    $('loading').hidden = true; $('err').hidden = false;
+    $('err').innerHTML = '';
+    $('err').append(text); if (detail) { const s = document.createElement('small'); s.style.cssText = 'display:block;opacity:.6;margin-top:8px'; s.textContent = '(' + detail + ')'; $('err').append(s); }
+    const c = chromeLink(); if (c) $('err').insertAdjacentHTML('beforeend', c);
   }
   async function load() {
+    if (!window.RTCPeerConnection) { showErr('This browser can’t receive the video. Please open the link in Chrome or Safari.', 'no WebRTC'); return; }
     $('err').hidden = true; $('retry').hidden = true; $('loading').hidden = false; $('bar').style.width = '0';
     $('msg').textContent = 'Getting your video from the booth…';
     try {
@@ -82,7 +99,7 @@
       $('vid').src = URL.createObjectURL(file);
       $('loading').hidden = true; $('ready').hidden = false;
     } catch (e) {
-      $('loading').hidden = true; $('err').hidden = false; $('err').textContent = errors[e.message] || errors.network;
+      showErr(errors[e.message] || errors.network, e.message);
       $('retry').hidden = e.message === 'not-found';
     }
   }
@@ -90,7 +107,7 @@
   $('save').onclick = () => file && share([file]);
   $('savePhotos').onclick = () => photoFiles.length && share(photoFiles);
   if (ok) load();
-  else { $('loading').hidden = true; $('err').hidden = false; $('err').textContent = 'This link is incomplete. Please scan the QR code again.'; }
+  else showErr('This link is incomplete. Please scan the QR code again.', 'link: ' + location.href.slice(0, 80));
 }
 </script>
 </body>

@@ -136,6 +136,17 @@ async function useUltraWide(stream, v) {
 // picture. Try both ways round and keep whichever gives the most pixels (full HD or better).
 async function bestResolution(track) {
   const px = () => { const st = track.getSettings(); return (st.width || 0) * (st.height || 0); };
+  if (settings.lens === 'ultra') await zoomOut(track);
+  if (fullView()) { // whole sensor: 4:3 modes, largest that works
+    // keep the camera's own orientation (upright phone = portrait picture)
+    const st0 = track.getSettings(), portrait = (st0.height || cam.videoHeight) > (st0.width || cam.videoWidth);
+    const r43 = () => { const st = track.getSettings(), a = Math.max(st.width, st.height) / Math.min(st.width, st.height); return Math.abs(a - 4 / 3) < 0.05 && (st.height > st.width) === portrait; };
+    const sz = portrait ? [[1440, 1920], [960, 1280], [1920, 1440], [1280, 960]] : [[1920, 1440], [1280, 960], [1440, 1920], [960, 1280]];
+    for (const c of sz.map(([w, h]) => ({ width: { ideal: w }, height: { ideal: h } }))) {
+      try { await track.applyConstraints({ ...c, frameRate: { ideal: FPS } }); } catch (_) { continue; }
+      if (r43()) return showCamInfo(track);
+    }
+  }
   const tries = [
     { width: { ideal: 1920 }, height: { ideal: 1080 } },
     { width: { ideal: 1080 }, height: { ideal: 1920 } },
@@ -152,11 +163,16 @@ async function bestResolution(track) {
   try { await track.applyConstraints({ ...best.c, frameRate: { ideal: FPS } }); } catch (_) {}
   showCamInfo(track);
 }
+// Some cameras offer zoom below 1 (e.g. iPhone's combined back camera): use the widest.
+async function zoomOut(track) {
+  const cap = track.getCapabilities ? track.getCapabilities() : {};
+  if (cap.zoom && cap.zoom.min < (track.getSettings().zoom || 1)) { try { await track.applyConstraints({ advanced: [{ zoom: cap.zoom.min }] }); } catch (_) {} }
+}
 function showCamInfo(track) {
   const st = track.getSettings(), w = st.width || cam.videoWidth, h = st.height || cam.videoHeight;
   const long = Math.max(w || 0, h || 0);
   const el = $('#camInfo');
-  if (el) el.textContent = `${settings.camera === 'user' ? 'Front camera' : s.lensUltra ? 'Ultra-wide lens (0.5×)' : 'Wide lens (1×)'}: ${w}×${h}${st.frameRate ? ' at ' + Math.round(st.frameRate) + ' fps' : ''} · saved as 1080×1920 at ${VIDEO_BPS / 1e6} Mbps`
+  if (el) el.textContent = `${settings.camera === 'user' ? (fullView() ? 'Front camera, widest (whole picture)' : 'Front camera') : s.lensUltra ? 'Ultra-wide lens (0.5×)' : 'Wide lens (1×)'}: ${w}×${h}${st.frameRate ? ' at ' + Math.round(st.frameRate) + ' fps' : ''} · saved as 1080×1920 at ${VIDEO_BPS / 1e6} Mbps`
     + (long && long < 1920 ? ' ⚠︎ the camera is giving less than full HD, so videos will be softer' : '');
 }
 function cameraHelp(e) {
@@ -195,7 +211,7 @@ function drawFrameImage(ctx) {
 function drawScene(ctx, src, overlay = true, tf = null) {
   const vw = src.videoWidth, vh = src.videoHeight;
   if (vw && vh) {
-    const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc; // cover
+    const full = fullView(), sc = fitScale(W, H, vw, vh), dw = vw * sc, dh = vh * sc; // cover, or whole picture
     const mirror = settings.camera === 'user';
     ctx.save();
     if (tf) { // stabilizer: undo the shake, zoomed in so the edges stay filled
@@ -203,6 +219,11 @@ function drawScene(ctx, src, overlay = true, tf = null) {
       ctx.translate(W / 2 + tf.dx, H / 2 + tf.dy); ctx.rotate(tf.rot); ctx.scale(tf.zoom, tf.zoom); ctx.translate(-W / 2, -H / 2);
     }
     if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
+    if (full) { // dim, enlarged copy behind the whole picture, so the space above and below isn't plain black
+      const cs = Math.max(W / vw, H / vh) * 1.1, cw = vw * cs, ch = vh * cs;
+      ctx.fillStyle = '#000'; ctx.fillRect(-W, -H, 3 * W, 3 * H);
+      ctx.globalAlpha = 0.35; ctx.drawImage(src, (W - cw) / 2, (H - ch) / 2, cw, ch); ctx.globalAlpha = 1;
+    }
     ctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
     ctx.restore();
   } else {
@@ -299,7 +320,12 @@ function onMotion(e) {
  * wobble on top of it (the shake) is measured as a small angle on each axis, and every camera
  * frame is shifted/rotated back by that angle. The picture is zoomed in a little to leave room. */
 const STAB = { normal: { zoom: 1.12, maxDeg: 3 }, strong: { zoom: 1.25, maxDeg: 6 } };
-const fpx = () => s.lensUltra ? 700 : 1400; // focal length in pixels of this 1080x1920 picture (ultra-wide is half the main lens)
+// Front camera "Widest": show the camera's whole picture (fit inside) instead of cropping it to fill.
+const fullView = () => settings.camera === 'user' && settings.lens === 'ultra';
+const fitScale = (w, h, vw, vh) => (fullView() ? Math.min : Math.max)(w / vw, h / vh);
+// Focal length in pixels of this 1080x1920 picture (ultra-wide is half the main lens), smaller when the whole picture is shown.
+const fpx = () => { const vw = cam.videoWidth, vh = cam.videoHeight;
+  const k = vw && vh ? fitScale(W, H, vw, vh) / Math.max(W / vw, H / vh) : 1; return (s.lensUltra ? 700 : 1400) * k; };
 let GYRO_LAG_MS = Number(localStorage.getItem('booth360.gyroLag')) || 40; // a camera frame reaches the page about this much after it was taken
 const SHAKE_TAU = 0.35;   // seconds: turning that changes faster than this counts as shake
 const stab = { lp: [0, 0, 0], j: [0, 0, 0], ang: [0, 0, 0], last: 0, hist: [],
@@ -343,7 +369,8 @@ const CW = 64, CH = 112, SR = 6; // grey copy size and search range, in its pixe
 function calFrame(now) {
   if (!cal.c) { cal.c = document.createElement('canvas'); cal.c.width = CW; cal.c.height = CH; cal.x = cal.c.getContext('2d', { willReadFrequently: true }); }
   const vw = cam.videoWidth, vh = cam.videoHeight; if (!vw) return;
-  const sc = Math.max(CW / vw, CH / vh), dw = vw * sc, dh = vh * sc;
+  const sc = fitScale(CW, CH, vw, vh), dw = vw * sc, dh = vh * sc;
+  cal.x.fillStyle = '#000'; cal.x.fillRect(0, 0, CW, CH);
   cal.x.save(); if (settings.camera === 'user') { cal.x.translate(CW, 0); cal.x.scale(-1, 1); }
   cal.x.drawImage(cam, (CW - dw) / 2, (CH - dh) / 2, dw, dh); cal.x.restore();
   const d = cal.x.getImageData(0, 0, CW, CH).data, g = new Float32Array(CW * CH);
@@ -800,7 +827,7 @@ function bindSettings() {
   };
   bind('#setCamera', 'camera');
   bind('#setLens', 'lens');
-  $('#lensRow').hidden = settings.camera === 'user';
+  lensLabels();
   bind('#setStart', 'start', Number, { id: '#vStart', fmt: (v) => v + '°/s' });
   bind('#setStop', 'stop', Number, { id: '#vStop', fmt: (v) => v + '°/s' });
   bind('#setMode', 'mode');
@@ -820,8 +847,13 @@ function bindSettings() {
   $('#btnNewEvent').onclick = () => startEvent($('#set_eventName').value.trim() || settings.eventName || 'Event');
   showEvent();
 }
+function lensLabels() {
+  const o = $('#setLens').options, front = settings.camera === 'user';
+  o[0].textContent = front ? 'Normal' : 'Wide (1×)';
+  o[1].textContent = front ? 'Widest (whole camera picture)' : 'Ultra-wide (0.5×, fits more in)';
+}
 async function onSettingChange(key) {
-  if (key === 'camera' || key === 'lens') $('#lensRow').hidden = settings.camera === 'user';
+  if (key === 'camera') lensLabels();
   if ((key === 'camera' || key === 'lens') && s.stream && s.phase !== 'recording') {
     try { await startCamera(); } catch (e) { toast(cameraHelp(e), 8000); }
   }

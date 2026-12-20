@@ -7,7 +7,7 @@ const W = 1080, H = 1920, FPS = 30;
 const $ = (s) => document.querySelector(s);
 const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
-const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', slowmo: 'half', stab: 'normal',
+const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', slowmo: 'half', stab: 'normal', photoGap: 1,
   frameFit: 'stretch', frameOpacity: 100,
   eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', 
   eventId: '', eventStarted: 0 };
@@ -15,7 +15,13 @@ const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigge
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
 const REARM_QUIET_MS = 1500; // arm must be still this long before re-arming
 const SLOW = 0.5;            // slow-motion replay speed
-const SNAPS = 20;            // photos taken from every recording
+const SNAPS = 20;            // at most this many photos from every recording
+// Photo times (seconds into the spin): one every settings.photoGap seconds, up to SNAPS.
+function snapTimesFor(dur) {
+  const gap = Number(settings.photoGap) || 1, out = [];
+  for (let t = gap; t < dur - 0.05 && out.length < SNAPS; t += gap) out.push(t);
+  return out.length ? out : [dur / 2];
+}
 const THUMB_FRAME = 5;       // the iPad's thumbnail is this frame of the video
 
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('booth360.settings') || '{}') };
@@ -150,8 +156,8 @@ function render() {
   if (rv === 'pending') { /* hold the last frame while the replay loads */ }
   else if (rv) {
     drawScene(ctx, rv, true, stabAtRec(rv.currentTime));
-    // Photos: SNAPS stills spread evenly over the spin, taken from the replay (with the frame on top).
-    while (s.snapAt < SNAPS && rv.currentTime >= s.snapTimes[s.snapAt]) { s.snapAt++; s.snaps.push(jpeg(stage)); }
+    // Photos: one every photoGap seconds of the spin, taken from the replay (with the frame on top).
+    while (s.snapAt < s.snapTimes.length && rv.currentTime >= s.snapTimes[s.snapAt]) { s.snapAt++; s.snaps.push(jpeg(stage)); }
   } else {
     const tf = stabAt(performance.now() - GYRO_LAG_MS);
     drawScene(ctx, cam, true, tf);
@@ -375,8 +381,7 @@ function stopRecording() {
 function startReplay() {
   const rv = document.createElement('video');
   rv.muted = true; rv.playsInline = true; rv.src = URL.createObjectURL(s.rawBlob);
-  const step = s.liveDur / SNAPS;
-  s.snapTimes = Array.from({ length: SNAPS }, (_, i) => (i + 0.5) * step);
+  s.snapTimes = snapTimesFor(s.liveDur);
   let done = false;
   const end = () => {
     if (done) return; done = true; clearTimeout(safety);
@@ -392,15 +397,15 @@ function startReplay() {
 async function photosFromVideo(blob, dur, overlay) {
   const rv = document.createElement('video'); rv.muted = true; rv.playsInline = true; rv.src = URL.createObjectURL(blob);
   const c = document.createElement('canvas'); c.width = W; c.height = H; const cx = c.getContext('2d');
-  const times = Array.from({ length: SNAPS }, (_, i) => (i + 0.5) * dur / SNAPS), out = [];
+  const times = snapTimesFor(dur), out = [];
   if (!overlay) s.finalSrc = rv; // already has the frame and mirroring
   try {
     await rv.play(); rv.playbackRate = 2;
     await new Promise((res) => {
       const t = setTimeout(res, (dur / 2 + 6) * 1000);
       const loop = () => {
-        while (out.length < SNAPS && rv.currentTime >= times[out.length]) { drawScene(cx, rv, overlay, overlay ? stabAtRec(rv.currentTime) : null); out.push(jpeg(c)); }
-        if (rv.ended || out.length >= SNAPS) { clearTimeout(t); res(); } else requestAnimationFrame(loop);
+        while (out.length < times.length && rv.currentTime >= times[out.length]) { drawScene(cx, rv, overlay, overlay ? stabAtRec(rv.currentTime) : null); out.push(jpeg(c)); }
+        if (rv.ended || out.length >= times.length) { clearTimeout(t); res(); } else requestAnimationFrame(loop);
       };
       rv.onended = () => { clearTimeout(t); res(); };
       loop();
@@ -415,7 +420,7 @@ async function finishRecording() {
   const dur = (performance.now() - s.recStart) / 1000;
   ensureEvent();
   let photos = (await Promise.all(s.snaps || [])).filter(Boolean);
-  if (photos.length < SNAPS) photos = s.rawBlob && s.raw ? await photosFromVideo(s.rawBlob, s.liveDur || dur, true) : await photosFromVideo(blob, dur, false);
+  if (photos.length < snapTimesFor(s.liveDur || dur).length) photos = s.rawBlob && s.raw ? await photosFromVideo(s.rawBlob, s.liveDur || dur, true) : await photosFromVideo(blob, dur, false);
   const thumb = s.thumbP ? await s.thumbP : null;
   s.rawBlob = null; s.snaps = [];
   const v = { id: Date.now(), created: new Date().toISOString(), type, blob, dur, thumb, photos, event: settings.eventName,
@@ -769,6 +774,7 @@ function bindSettings() {
   bind('#setAfter', 'after');
   bind('#setSlowmo', 'slowmo');
   bind('#setStab', 'stab');
+  bind('#setPhotoGap', 'photoGap', Number);
   bind('#frameFit', 'frameFit');
   bind('#frameOpacity', 'frameOpacity', Number);
   ['cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].forEach((k) => bind('#set_' + k, k, (x) => x.trim()));

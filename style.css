@@ -86,3 +86,7 @@ button, select, input { font: inherit; }
 .evgroup { grid-column: 1 / -1; display: flex; flex-direction: column; padding: 10px 2px 2px; border-top: 1px solid #333; }
 .evgroup:first-child { border-top: 0; }
 .evgroup span { color: #aaa; font-size: 13px; }
+.linkstatus { font-weight: 700; margin: 6px 0; }
+.linkstatus::before { content: '● '; color: #f5a623; }
+.linkstatus.linked::before, .linkstatus.sending::before { color: #29c46b; }
+.linkstatus.away::before { color: #ff6b6b; }

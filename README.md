@@ -16,14 +16,6 @@ A 360 photo-booth camera that runs as an iPhone web app.
 
 No build step: plain HTML/CSS/JS, served from any static host (e.g. GitHub Pages).
 
-## Private mode (no cloud account)
-
-Leave the Cloudinary fields empty and pair the iPad (⚙︎ → Share station).
-Each video then goes straight from the iPhone to the iPad over the local
-connection. If that fails, it goes through a temporary relay that deletes it
-within a few hours. Videos are saved on the iPad under their event. Tap
-**Save / AirDrop** to keep or send one. No QR code or email is offered in this mode.
-
 ## QR code & email sharing setup (one time, free accounts)
 
 Each recording uploads by itself to **Cloudinary** (video storage). The QR code and the email link both open a download page for that video (`v.html`). Emails go through **EmailJS**. If the Wi-Fi drops, uploads and emails wait on the phone and retry.
@@ -52,17 +44,19 @@ Each recording uploads by itself to **Cloudinary** (video storage). The QR code 
 ### 3. In the app
 ⚙︎ → **Sharing**: enter the event name, Cloudinary cloud name and preset, and the three EmailJS values. Then set "After recording" to **Show the video, wait for me** if you want the QR code and email box on screen after each spin. Otherwise use **Videos → QR / Email** on any video.
 
-## iPad share station
+## iPad share station (private, no pairing)
 
-An iPad next to the booth shows each new video, a big QR code, an email box and a strip of recent videos (so guests who walked away can still find theirs).
+The iPad keeps a copy of every video the booth phone records, old ones included, one folder per event.
 
-1. Finish the Sharing setup above on the booth phone.
-2. iPad: open https://thundermanoff.github.io/booth360/station.html in Safari, then Share → **Add to Home Screen**. The icon is called **Booth360 Station**. Open the station from that icon, not from the Booth360 camera icon.
-3. The station shows a **6-digit code**. Phone: ⚙︎ → **Share station** → **Pair an iPad**, type the code, tap **Pair**. (Scanning the QR code with the iPad's Camera app also works, but only in Safari, not inside the home-screen app.)
-   Settings → Accessibility → **Guided Access** keeps guests inside the station.
-4. After changing the event name or EmailJS settings, pair again.
+1. iPad: open https://thundermanoff.github.io/booth360/station.html in Safari, then Share → **Add to Home Screen** (icon **Booth360 Station**). Always open it from that icon.
+2. Open the booth app on the iPhone. Both must be open and online at the same time. The phone finds the iPad by itself; ⚙︎ → Share station shows "Connected to the iPad ✓".
+3. The phone sends every video the iPad doesn't have yet, oldest first. A new recording appears on the iPad a few seconds after the spin. Tap **Save / AirDrop** to keep or send one.
 
-The phone tells the iPad about each uploaded video through **ntfy.sh**, a free public notification relay (no account needed), on a random private channel name. The notice contains only the public download link details: no video, no emails. **New pairing code** on the phone switches to a fresh channel.
+Folders: each event (name + date and time) has its own folder under **All events**. Videos recorded without an event name are in **Old videos**.
+
+How it works: the free PeerJS server (0.peerjs.com) only introduces the two devices. The video then goes device to device over an encrypted WebRTC connection and is never stored online. Being on the same Wi‑Fi, or the iPad on the iPhone's hotspot, is the most reliable setup.
+Privacy: the built-in link name is in `link.js`, which is public in this repository. Change `LINK` there to your own random letters to make it yours alone.
+Settings → Accessibility → **Guided Access** keeps guests inside the station.
 
 ## Events (one folder per event)
 

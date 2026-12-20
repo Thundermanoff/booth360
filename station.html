@@ -79,13 +79,7 @@
 </style>
 </head>
 <body>
-  <div id="unpaired" class="msg" hidden>
-    <h1>Booth360 share station</h1>
-    <p>On the booth phone open <b>⚙︎ → Share station → Pair an iPad</b> and type this code:</p>
-    <div id="pairCode" class="code">… …</div>
-    <p id="pairStatus" class="small">Connecting…</p>
-  </div>
-  <div id="app" hidden>
+  <div id="app">
     <header>
       <div><h1 id="event">360 Booth</h1><div id="eventWhen"></div></div>
       <div class="hright"><button id="btnEvents" type="button">All events</button><span id="conn">Connecting…</span></div>
@@ -94,21 +88,10 @@
       <div class="idle" id="idle"><h2>Step on and spin!</h2><p>Your video will appear here a few seconds after the ride.</p></div>
       <div class="player" id="playerBox" hidden><video id="vid" playsinline autoplay loop muted></video></div>
       <div class="panel" id="panel" hidden>
-        <div id="panelLocal" hidden>
+        <div id="panelLocal">
           <h2>Saved on this iPad</h2>
-          <p class="sub2">Private: this video went straight from the iPhone to this iPad.</p>
+          <p class="sub2">Private: sent straight from the iPhone to this iPad.</p>
           <button id="btnSaveLocal" type="button" class="bigbtn">Save / AirDrop</button>
-        </div>
-        <div id="panelPublic">
-        <h2>Get your video</h2>
-        <canvas id="qr"></canvas>
-        <div>Scan with your phone camera</div>
-        <div class="or">or send it to your email</div>
-        <form id="emailForm" autocomplete="off">
-          <input id="email" type="email" inputmode="email" autocapitalize="off" placeholder="your@email.com" required>
-          <button type="submit">Send</button>
-        </form>
-        <div id="emailMsg"></div>
         </div>
       </div>
     </main>
@@ -119,8 +102,8 @@
     <p id="eventsHint"></p>
     <div id="eventsList"></div>
   </section>
-  <script src="qrcode.js"></script>
-  <script src="direct.js"></script>
+  <script src="peerjs.min.js"></script>
+  <script src="link.js"></script>
   <script src="station.js"></script>
 </body>
 </html>

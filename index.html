@@ -122,24 +122,8 @@
     </div>
 
     <h3>Share station (iPad)</h3>
-    <p class="hint">An iPad next to the booth shows each new video. Without Cloudinary, videos go straight from this phone to the iPad (private, no QR codes). With Cloudinary set up, the iPad also shows a QR code and email box for guests.</p>
-    <button id="btnPairStation" class="primary" type="button">Pair an iPad</button>
-  </section>
-
-  <!-- Pair the iPad share station -->
-  <section id="sheetStation" class="sheet" hidden>
-    <div class="sheet-head"><h2>Pair an iPad</h2><button class="close">Done</button></div>
-    <p id="stationWarn" class="err"></p>
-    <p class="hint"><b>Code shown on the iPad?</b> Type it here:</p>
-    <form id="pairForm" class="emailform" autocomplete="off">
-      <input id="pairCodeInput" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" placeholder="123 456">
-      <button class="primary" type="submit">Pair</button>
-    </form>
-    <p class="hint">Or open the iPad’s <b>Camera</b> app and scan this code. Pair again after changing the event name or EmailJS settings.</p>
-    <canvas id="stationQR" class="qr"></canvas>
-    <a id="stationLink" class="sharelink" target="_blank" rel="noopener"></a>
-    <button id="btnTestStation" class="ctl" type="button">Test iPad connection</button>
-    <button id="btnNewStation" class="danger" type="button">New pairing code</button>
+    <p id="linkStatus" class="linkstatus">Looking for the iPad…</p>
+    <p class="hint">No pairing needed. On the iPad open <b>thundermanoff.github.io/booth360/station.html</b> (Share → Add to Home Screen). Every video on this phone is sent to it automatically, old ones too.</p>
   </section>
 
   <!-- Share one video: QR + email -->
@@ -165,7 +149,8 @@
   </section>
 
   <script src="qrcode.js"></script>
-  <script src="direct.js"></script>
+  <script src="peerjs.min.js"></script>
+  <script src="link.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

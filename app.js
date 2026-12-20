@@ -9,7 +9,7 @@ const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
 const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm',
   frameFit: 'stretch', frameOpacity: 100,
-  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', stationTopic: '',
+  eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', 
   eventId: '', eventStarted: 0 };
 const START_HOLD_MS = 400;   // spin must stay above "start" this long to trigger
 const STOP_HOLD_MS = 1000;   // spin must stay below "stop" this long to end
@@ -219,10 +219,9 @@ async function finishRecording() {
   s.lastVideo = v;
   refreshCount();
   if (settings.after === 'preview') showPreview(v);
-  else toast('Saved ✓ video #' + (await videosAll()).length + (uploadReady() ? '. Uploading…'
-    : settings.stationTopic ? '. Sending to the iPad…' : '. Pair the iPad in ⚙︎ → Share station to see it there.'),
-    uploadReady() || settings.stationTopic ? 2200 : 6000);
+  else toast('Saved ✓ video #' + (await videosAll()).length + (link.linked() ? '. Sending to the iPad…' : '. It goes to the iPad when the station is open.'), 3000);
   processQueue();
+  link.sync();
 }
 
 function ext(type) { return type.includes('mp4') ? 'mp4' : 'webm'; }
@@ -271,7 +270,7 @@ async function renderGallery() {
       lastGroup = group;
       const n = vids.filter((x) => (x.eventId || 'old:' + (x.event || '') + ':' + new Date(x.id).toDateString()) === group).length;
       const h = document.createElement('div'); h.className = 'evgroup';
-      const b = document.createElement('b'); b.textContent = v.event || 'No event name';
+      const b = document.createElement('b'); b.textContent = v.event || 'Old videos';
       const sp = document.createElement('span');
       sp.textContent = fmtWhen(v.eventStarted || v.id) + ' · ' + n + (n === 1 ? ' video' : ' videos');
       h.append(b, sp); g.appendChild(h);
@@ -322,12 +321,8 @@ function showEvent() {
   const el = $('#eventNow'); if (!el) return;
   el.textContent = settings.eventId ? `Current event: ${settings.eventName || 'Event'} · started ${fmtWhen(settings.eventStarted)}` : 'No event started yet.';
 }
-async function announceEvent() { // lets the iPad open the new (empty) event folder right away
-  if (!settings.stationTopic) return;
-  try {
-    await fetch('https://ntfy.sh/' + encodeURIComponent(settings.stationTopic), { method: 'POST',
-      body: JSON.stringify({ t: 'booth360-event', ev: settings.eventId, e: settings.eventName, es: settings.eventStarted }) });
-  } catch (_) { /* the iPad will see the event with its first video */ }
+function announceEvent() { // lets the iPad open the new (empty) event folder right away
+  link.event({ ev: settings.eventId, e: settings.eventName, es: settings.eventStarted });
 }
 
 /* ---------- sharing: upload to Cloudinary, QR code, email via EmailJS ----------
@@ -349,8 +344,7 @@ function shareUrl(v) {
 }
 function badgeText(v) {
   if (v.publicId) return '☁︎ online';
-  if (v.stationSent) return '✓ on iPad';
-  if (!uploadReady()) return settings.stationTopic ? (v.directError ? '⚠︎ not on iPad yet' : '… sending to iPad') : '';
+  if (!uploadReady()) return v.stationSent ? '✓ on iPad' : '… not on iPad yet';
   if (v.upload === 'uploading') return '↑ uploading';
   if (v.upload === 'error') return '⚠︎ upload failed';
   return uploadReady() ? '… waiting to upload' : '';
@@ -365,12 +359,7 @@ async function processQueue() {
     for (const v of vids) {
       if (s.phase === 'recording') break; // keep the phone's full power for recording
       if (!v.publicId && uploadReady() && (v.tries || 0) < MAX_TRIES) await uploadVideo(v);
-      // No cloud account: send the video straight to the paired iPad instead.
-      if (!uploadReady() && settings.stationTopic && !v.stationSent && !v.publicId) await sendDirect(v);
       const fresh = await videoGet(v.id);
-      if (fresh && fresh.publicId && settings.stationTopic && !fresh.stationSent && fresh.id > Date.now() - 12 * 3600e3) {
-        await publishToStation(fresh);
-      }
       if (fresh && fresh.publicId && emailReady() && (fresh.emails || []).some((e) => !e.sent && (e.tries || 0) < MAX_TRIES)) {
         await sendEmails(fresh);
       }
@@ -431,60 +420,19 @@ async function sendEmails(v) {
   }
 }
 
-/* ---------- direct to iPad (no cloud account) ---------- */
-async function sendDirect(v) {
-  const meta = { id: v.id, e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 };
-  try {
-    const how = await Direct.send(settings.stationTopic, v.blob, meta);
-    await patchVideo(v.id, (r) => { r.stationSent = true; r.directError = ''; });
-    toast('Sent to the iPad ✓' + (how === 'relay' ? ' (via relay)' : ''));
-  } catch (e) {
-    const first = !v.directError;
-    await patchVideo(v.id, (r) => { r.directError = e.message; });
-    if (first) toast('Couldn’t reach the iPad (' + e.message + '). Will keep trying.', 6000);
-  }
-}
-
-/* ---------- share station (iPad) ----------
- * The phone announces each uploaded video on a private ntfy.sh topic; the paired iPad listens.
- * The message holds only the public download link details, never the video or any email. */
-async function publishToStation(v) {
-  try {
-    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(settings.stationTopic), {
-      method: 'POST',
-      body: JSON.stringify({ t: 'booth360', c: v.cloud, id: v.publicId, e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 }),
-    });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    await patchVideo(v.id, (r2) => { r2.stationSent = true; });
-    toast('Uploaded ✓ and sent to the iPad');
-  } catch (e) {
-    console.warn('station publish failed, will retry', e);
-    toast('Uploaded, but couldn’t reach the iPad (' + e.message + '). Will retry.', 6000);
-  }
-}
-function newStationTopic() {
-  const a = new Uint8Array(15); crypto.getRandomValues(a);
-  settings.stationTopic = 'booth360-' + Array.from(a, (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 24);
-  saveSettings();
-}
-function stationCfg() {
-  if (!settings.stationTopic) newStationTopic();
-  return { topic: settings.stationTopic, c: settings.cloudName, e: settings.eventName, s: settings.ejsService, t: settings.ejsTemplate, k: settings.ejsKey };
-}
-function stationLink() {
-  const cfg = stationCfg();
-  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(cfg)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const u = new URL('station.html', location.href); u.search = ''; u.hash = 'p=' + b64;
-  return u.href;
-}
-function openStationSheet() {
-  openSheet('sheetStation');
-  const url = stationLink();
-  drawQR($('#stationQR'), url);
-  $('#stationLink').href = url; $('#stationLink').textContent = url;
-  $('#stationWarn').textContent = '';
-  processQueue();
-}
+/* ---------- the iPad station: every video on this phone is sent to it (see link.js) ---------- */
+let linkStatusWas = '';
+const link = BoothLink.phone({
+  list: async () => (await videosAll()).sort((a, b) => a.id - b.id)
+    .map((v) => ({ id: v.id, blob: v.blob, meta: { e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 } })),
+  sent: (id) => patchVideo(id, (r) => { r.stationSent = true; }),
+  paused: () => s.phase === 'recording',
+  status: (st, text) => {
+    const el = $('#linkStatus'); if (el) { el.textContent = text; el.className = 'linkstatus ' + st; }
+    if (st === 'linked' && linkStatusWas !== 'linked' && linkStatusWas !== 'sending') toast('Connected to the iPad ✓');
+    linkStatusWas = st;
+  },
+});
 
 async function addEmail(id, to) {
   to = to.trim().toLowerCase();
@@ -657,30 +605,6 @@ $('#btnRec').onclick = () => {
 };
 $('#btnFrame').onclick = () => openSheet('sheetFrame');
 $('#btnSettings').onclick = () => openSheet('sheetSettings');
-$('#btnPairStation').onclick = openStationSheet;
-$('#btnTestStation').onclick = async () => {
-  try {
-    const r = await fetch('https://ntfy.sh/' + encodeURIComponent(stationCfg().topic), {
-      method: 'POST', body: JSON.stringify({ t: 'booth360-ping', at: Date.now() }) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    toast('Test sent: the iPad should show “Connected to the booth phone ✓”. If it doesn’t, pair again with the code.', 6000);
-  } catch (e) { toast('This phone can’t reach the relay: ' + e.message, 6000); }
-};
-$('#pairForm').onsubmit = async (e) => {
-  e.preventDefault();
-  const code = $('#pairCodeInput').value.replace(/\D/g, '');
-  if (code.length !== 6) { toast('Type the 6-digit code shown on the iPad'); return; }
-  try {
-    const r = await fetch('https://ntfy.sh/booth360-pair-' + code, { method: 'POST', body: JSON.stringify(stationCfg()) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    $('#pairCodeInput').value = ''; $('#pairCodeInput').blur();
-    toast('Sent ✓ The iPad should switch to the station screen now.', 4000);
-  } catch (err) { toast('Couldn’t reach the iPad: ' + err.message, 4000); }
-};
-$('#btnNewStation').onclick = () => {
-  if (!confirm('Make a new pairing code? Any iPad paired before will stop getting videos until it scans the new code.')) return;
-  newStationTopic(); openStationSheet();
-};
 $('#btnGallery').onclick = () => openSheet('sheetGallery');
 $('#frameFile').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;

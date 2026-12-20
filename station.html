@@ -61,6 +61,8 @@
   #strip video { display: block; width: 100%; aspect-ratio: 9/16; object-fit: cover; pointer-events: none; }
   #panelPublic, #panelLocal { display: flex; flex-direction: column; align-items: center; gap: 12px; }
   .sub2 { color: #aaa; margin: 0; }
+  .row2 { display: flex; gap: 10px; }
+  .smallbtn { padding: 12px 20px; border-radius: 12px; border: 0; background: #ffffff1f; color: #fff; font-weight: 600; font-size: 16px; }
   .bigbtn { padding: 18px 30px; border-radius: 16px; border: 0; background: #2d9cff; color: #fff; font-weight: 700; font-size: 20px; }
   .evcard video { width: 72px; aspect-ratio: 9/16; object-fit: cover; border-radius: 10px; background: #000; flex: none; }
   #strip img { display: block; width: 100%; aspect-ratio: 9/16; object-fit: cover; }
@@ -89,9 +91,10 @@
       <div class="player" id="playerBox" hidden><video id="vid" playsinline autoplay loop muted></video></div>
       <div class="panel" id="panel" hidden>
         <div id="panelLocal">
-          <h2>Saved on this iPad</h2>
-          <p class="sub2">Private: sent straight from the iPhone to this iPad.</p>
-          <button id="btnSaveLocal" type="button" class="bigbtn">Save / AirDrop</button>
+          <h2>Get your video</h2>
+          <canvas id="qr"></canvas>
+          <p class="sub2">Scan with your phone camera</p>
+          <div class="row2"><button id="btnSaveLocal" type="button" class="smallbtn">Save / AirDrop</button><button id="btnDelete" type="button" class="smallbtn">Delete</button></div>
         </div>
       </div>
     </main>
@@ -102,6 +105,7 @@
     <p id="eventsHint"></p>
     <div id="eventsList"></div>
   </section>
+  <script src="qrcode.js"></script>
   <script src="peerjs.min.js"></script>
   <script src="link.js"></script>
   <script src="station.js"></script>

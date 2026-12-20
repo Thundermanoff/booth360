@@ -10,12 +10,23 @@
  * Privacy note: this repository is public, so the link name below is visible to anyone who
  * reads it. Change it here (any random letters) to make your own private link. */
 window.BoothLink = (() => {
-  const LINK = 'booth360-daa58hjjga1ild7k1a7n3lbs';
+  // A device can use another link name (localStorage 'booth360.link'), e.g. for tests.
+  const LINK = localStorage.getItem('booth360.link') || 'booth360-daa58hjjga1ild7k1a7n3lbs';
   const IPAD_ID = LINK + '-ipad';
   const OPTS = { debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] } };
   const CHUNK = 64 * 1024;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const RETRY_MS = 4000;
+  // Send a header message, then the file in chunks, without overfilling the channel.
+  async function streamBlob(c, header, blob) {
+    c.send(JSON.stringify({ ...header, size: blob.size, type: blob.type || 'video/mp4' }));
+    for (let off = 0; off < blob.size; off += CHUNK) {
+      if (!c.open) throw new Error('connection lost');
+      const dc = c.dataChannel;
+      while (dc && dc.bufferedAmount + (c.bufferSize || 0) * CHUNK > 1024 * 1024) { await sleep(15); if (!c.open) throw new Error('connection lost'); }
+      c.send(await blob.slice(off, off + CHUNK).arrayBuffer());
+    }
+  }
 
   /* ---------------- phone side ---------------- */
   // api: { list(): videos [{id, blob, meta}] oldest first, sent(id), status(state, text), paused() }
@@ -54,14 +65,7 @@ window.BoothLink = (() => {
     }
 
     async function sendOne(v) {
-      const c = conn, size = v.blob.size;
-      c.send(JSON.stringify({ t: 'file', id: String(v.id), size, type: v.blob.type || 'video/mp4', meta: v.meta }));
-      for (let off = 0; off < size; off += CHUNK) {
-        if (!c.open) throw new Error('connection lost');
-        const dc = c.dataChannel;
-        while (dc && dc.bufferedAmount + (c.bufferSize || 0) * CHUNK > 1024 * 1024) { await sleep(15); if (!c.open) throw new Error('connection lost'); }
-        c.send(await v.blob.slice(off, off + CHUNK).arrayBuffer());
-      }
+      await streamBlob(conn, { t: 'file', id: String(v.id), meta: v.meta }, v.blob);
       await new Promise((res, rej) => {
         const t = setTimeout(() => { waiters.delete(String(v.id)); rej(new Error('iPad did not confirm')); }, 60000);
         waiters.set(String(v.id), () => { clearTimeout(t); waiters.delete(String(v.id)); res(); });
@@ -99,7 +103,8 @@ window.BoothLink = (() => {
   }
 
   /* ---------------- iPad side ---------------- */
-  // api: { ids(): ids it already has, video(meta, blob) -> Promise, event(ev), progress(fraction), status(state, text) }
+  // api: { ids(): ids it already has, video(meta, blob) -> Promise, event(ev), progress(fraction), status(state, text),
+  //        guestBlob(id, key) -> Promise<Blob|null>: a guest who scanned a video's QR code asks for it }
   function station(api) {
     let peer = null, timer = 0;
     const status = (st, text) => api.status && api.status(st, text);
@@ -117,6 +122,7 @@ window.BoothLink = (() => {
       peer.on('connection', accept);
     }
     function accept(c) {
+      if (c.metadata && c.metadata.role === 'guest') return serveGuest(c);
       let cur = null, parts = [], got = 0;
       c.on('open', async () => {
         status('linked', 'Connected to the booth phone ✓');
@@ -143,9 +149,52 @@ window.BoothLink = (() => {
       }
       c.on('close', () => status('ready', 'Waiting for the booth phone…'));
     }
+    // A guest's phone gets exactly one video, and only with that video's secret key from its QR code.
+    function serveGuest(c) {
+      c.on('data', async (d) => {
+        let m; try { m = JSON.parse(d); } catch (_) { return; }
+        if (m.t !== 'get' || !/^\d{1,20}$/.test(m.id || '') || !/^[a-z0-9]{8,32}$/.test(m.k || '')) return;
+        const blob = await api.guestBlob(m.id, m.k).catch(() => null);
+        if (!blob) { c.send(JSON.stringify({ t: 'nope' })); return; }
+        try { await streamBlob(c, { t: 'file', id: m.id }, blob); } catch (_) { /* guest left */ }
+      });
+      setTimeout(() => { try { c.close(); } catch (_) {} }, 10 * 60_000);
+    }
     start();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (!peer || peer.destroyed || peer.disconnected)) start(); });
   }
 
-  return { phone, station };
+  /* ---------------- guest side (get.html) ---------------- */
+  // Download one video from the iPad station. Resolves with the Blob.
+  function guest(id, key, progress) {
+    return new Promise((resolve, reject) => {
+      const peer = new Peer(OPTS);
+      let done = false, cur = null, parts = [], got = 0;
+      const fail = (msg) => { if (done) return; done = true; clearTimeout(t); try { peer.destroy(); } catch (_) {} reject(new Error(msg)); };
+      let t = 0; const arm = (ms) => { clearTimeout(t); t = setTimeout(() => fail('timeout'), ms); };
+      arm(45000); // to connect; then up to 30 s without data counts as lost
+      peer.on('error', (e) => fail(e.type === 'peer-unavailable' ? 'station-closed' : 'network'));
+      peer.on('open', () => {
+        const c = peer.connect(IPAD_ID, { reliable: true, serialization: 'raw', metadata: { role: 'guest' } });
+        c.on('open', () => c.send(JSON.stringify({ t: 'get', id, k: key })));
+        c.on('data', (d) => {
+          if (typeof d === 'string') {
+            let m; try { m = JSON.parse(d); } catch (_) { return; }
+            if (m.t === 'nope') fail('not-found');
+            if (m.t === 'file') { cur = m; parts = []; got = 0; arm(30000); }
+            return;
+          }
+          if (!cur) return;
+          parts.push(d); got += d.byteLength; arm(30000); progress && progress(got / cur.size);
+          if (got >= cur.size && !done) {
+            done = true; clearTimeout(t); resolve(new Blob(parts, { type: /^video\/[\w.+-]+$/.test(cur.type) ? cur.type : 'video/mp4' }));
+            setTimeout(() => { try { peer.destroy(); } catch (_) {} }, 1000);
+          }
+        });
+        c.on('close', () => fail('network'));
+      });
+    });
+  }
+
+  return { phone, station, guest };
 })();

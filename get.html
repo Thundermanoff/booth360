@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Your 360 video</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; background: #0b0b0f; color: #fff;
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 20px) 18px calc(env(safe-area-inset-bottom) + 28px); text-align: center; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: #aaa; margin: 0 0 16px; }
+  video { width: 100%; max-height: 66vh; border-radius: 16px; background: #000; }
+  .btn { display: block; width: 100%; margin-top: 16px; padding: 16px; border-radius: 14px; border: 0; font: inherit; font-weight: 700; color: #fff; background: #2d9cff; }
+  .hint { color: #999; font-size: 14px; margin-top: 14px; }
+  .err { color: #ff6b6b; }
+  .bar { height: 10px; border-radius: 5px; background: #ffffff1f; overflow: hidden; margin: 18px 0 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: #2d9cff; transition: width .2s; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Your 360 video</h1>
+  <p class="sub">Thanks for stepping on the booth!</p>
+  <div id="loading">
+    <div class="bar"><i id="bar"></i></div>
+    <p id="msg">Getting your video from the booth…</p>
+  </div>
+  <div id="ready" hidden>
+    <video id="vid" playsinline controls loop autoplay muted></video>
+    <button class="btn" id="save" type="button">Save video</button>
+    <p class="hint">On iPhone: tap <b>Save video</b>, then <b>Save Video</b> in the menu to put it in Photos.</p>
+  </div>
+  <p id="err" class="err" hidden></p>
+  <button class="btn" id="retry" type="button" hidden>Try again</button>
+</main>
+<script src="peerjs.min.js"></script>
+<script src="link.js"></script>
+<script>
+{
+  // The QR code on the booth's iPad points here with #<video id>.<secret key>.
+  // The video comes straight from that iPad; it is never stored online.
+  const $ = (s) => document.getElementById(s);
+  const [id, key] = location.hash.slice(1).split('.');
+  const ok = /^\d{1,20}$/.test(id || '') && /^[a-z0-9]{8,32}$/.test(key || '');
+  const errors = {
+    'station-closed': 'The booth’s iPad isn’t reachable right now. Please make sure you scanned the code at the booth, then try again.',
+    'not-found': 'This video isn’t on the booth’s iPad anymore, or the code was incomplete.',
+    timeout: 'This is taking too long. Please check your internet connection and try again.',
+    network: 'The connection to the booth was lost. Please try again.',
+  };
+  let file = null;
+  async function load() {
+    $('err').hidden = true; $('retry').hidden = true; $('loading').hidden = false; $('bar').style.width = '0';
+    $('msg').textContent = 'Getting your video from the booth…';
+    try {
+      const blob = await BoothLink.guest(id, key, (f) => { $('bar').style.width = Math.round(f * 100) + '%'; $('msg').textContent = 'Downloading… ' + Math.round(f * 100) + '%'; });
+      file = new File([blob], 'booth360-' + id + '.mp4', { type: blob.type || 'video/mp4' });
+      $('vid').src = URL.createObjectURL(file);
+      $('loading').hidden = true; $('ready').hidden = false;
+    } catch (e) {
+      $('loading').hidden = true; $('err').hidden = false; $('err').textContent = errors[e.message] || errors.network;
+      $('retry').hidden = e.message === 'not-found';
+    }
+  }
+  $('retry').onclick = load;
+  $('save').onclick = async () => {
+    if (!file) return;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); }
+    } catch (_) { /* cancelled */ }
+  };
+  if (ok) load();
+  else { $('loading').hidden = true; $('err').hidden = false; $('err').textContent = 'This link is incomplete. Please scan the QR code again.'; }
+}
+</script>
+</body>
+</html>

@@ -24,7 +24,11 @@
   const videos = new Map();
   JSON.parse(localStorage.getItem('booth360.station.videos') || '[]')
     .filter((v) => v && v.local && /^local-\d{1,20}$/.test(v.id)).forEach((v) => videos.set(v.id, v));
+  // Every video gets its own secret key: its QR code only opens that one video.
+  const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join('');
+  for (const v of videos.values()) if (!/^[a-z0-9]{8,32}$/.test(v.k || '')) v.k = newKey();
   const save = () => localStorage.setItem('booth360.station.videos', JSON.stringify([...videos.values()]));
+  save(); // keep the keys just given, so QR codes stay the same after a reload
   const urls = new Map();
   async function localUrl(id) {
     if (urls.has(id)) return urls.get(id);
@@ -58,7 +62,7 @@
   async function onVideo(meta, blob) {
     const id = 'local-' + meta.id;
     await idb('readwrite', (o) => o.put(blob, id));
-    const v = { local: true, id, e: String(meta.e || '').slice(0, 80), at: Number(meta.at) || Number(meta.id),
+    const v = { local: true, id, k: (videos.get(id) || {}).k || newKey(), e: String(meta.e || '').slice(0, 80), at: Number(meta.at) || Number(meta.id),
       ev: /^[A-Za-z0-9_-]{1,80}$/.test(meta.ev || '') ? meta.ev : undefined, es: Number(meta.es) || undefined };
     const isNew = !videos.has(id);
     videos.set(id, v); save();
@@ -71,12 +75,14 @@
     pendingEvent = { key: m.ev, name: String(m.e || 'Event').slice(0, 80), started: Number(m.es) || Date.now() };
     openEvent(m.ev, null, false);
   }
+  // Deleted here on purpose: the phone must not send these again.
+  const deleted = new Set(JSON.parse(localStorage.getItem('booth360.station.deleted') || '[]'));
   // Everything this iPad has: the list, double-checked against the stored files.
   async function haveIds() {
     const keys = new Set(await idb('readonly', (o) => o.getAllKeys()));
     for (const id of [...videos.keys()]) if (!keys.has(id)) videos.delete(id);
     save();
-    return [...videos.keys()].map((id) => id.replace('local-', ''));
+    return [...videos.keys()].map((id) => id.replace('local-', '')).concat([...deleted]);
   }
 
   function openEvent(key, video, fresh) {
@@ -91,6 +97,23 @@
     $('#eventsSheet').hidden = true;
   }
 
+  // The QR code opens get.html on the guest's phone, which downloads this one video from this iPad.
+  const guestUrl = (v) => { const u = new URL('get.html', location.href); u.search = ''; u.hash = v.id.replace('local-', '') + '.' + v.k; return u.href; };
+  function drawQR(canvas, text) {
+    const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+    const n = qr.getModuleCount(), quiet = 4, cells = n + quiet * 2, px = Math.max(6, Math.floor(720 / cells));
+    canvas.width = canvas.height = cells * px;
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height); c.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) c.fillRect((k + quiet) * px, (r + quiet) * px, px, px);
+    canvas.dataset.url = text;
+  }
+  async function guestBlob(id, key) {
+    const v = videos.get('local-' + id);
+    if (!v || v.k !== key) return null;
+    return idb('readonly', (o) => o.get(v.id));
+  }
+
   let currentBlob = null;
   async function select(v, fresh) {
     current = v; currentBlob = null;
@@ -99,6 +122,7 @@
     vid.classList.toggle('fresh', !!fresh);
     if (fresh) setTimeout(() => vid.classList.remove('fresh'), 4000);
     renderStrip();
+    drawQR($('#qr'), guestUrl(v));
     vid.src = await localUrl(v.id);
     idb('readonly', (o) => o.get(v.id)).then((b) => { if (current === v) currentBlob = b; });
     vid.play().catch(() => {});
@@ -113,6 +137,14 @@
     } catch (_) { /* cancelled */ }
   };
 
+  $('#btnDelete').onclick = async () => {
+    const v = current; if (!v || !confirm('Delete this video from the iPad?')) return;
+    await idb('readwrite', (o) => o.delete(v.id));
+    videos.delete(v.id); save();
+    deleted.add(v.id.replace('local-', '')); localStorage.setItem('booth360.station.deleted', JSON.stringify([...deleted]));
+    const next = sorted().find((x) => eventKey(x) === currentEvent) || sorted()[0];
+    if (next) openEvent(eventKey(next), next, false); else openEvent(null, null, false);
+  };
   function thumbEl(v) {
     const el = document.createElement('video'); el.muted = true; el.playsInline = true; el.preload = 'metadata';
     localUrl(v.id).then((u) => { if (u) el.src = u + '#t=0.5'; });
@@ -170,7 +202,7 @@
   // --- the link to the booth phone ---
   const setConn = (st, text) => { $('#conn').className = st === 'linked' || st === 'ready' ? 'live' : st === 'away' ? 'down' : ''; $('#conn').textContent = text; };
   BoothLink.station({
-    ids: haveIds, video: onVideo, event: onEvent, status: setConn,
+    ids: haveIds, video: onVideo, guestBlob, event: onEvent, status: setConn,
     progress: (f) => { $('#conn').className = 'live'; $('#conn').textContent = 'Receiving video… ' + Math.round(f * 100) + '%'; },
   });
 

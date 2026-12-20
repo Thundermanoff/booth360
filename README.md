@@ -52,6 +52,8 @@ The iPad keeps a copy of every video the booth phone records, old ones included,
 2. Open the booth app on the iPhone. Both must be open and online at the same time. The phone finds the iPad by itself; ⚙︎ → Share station shows "Connected to the iPad ✓".
 3. The phone sends every video the iPad doesn't have yet, oldest first. A new recording appears on the iPad a few seconds after the spin. Tap **Save / AirDrop** to keep or send one.
 
+Guest download: the iPad shows a QR code for the video on screen. Each video has its own QR code with a secret key, so it opens only that video. The guest's phone downloads it straight from the iPad (nothing is stored online), so the station must be open while guests scan. **Delete** removes a video from the iPad, and the phone won't send it again.
+
 Folders: each event (name + date and time) has its own folder under **All events**. Videos recorded without an event name are in **Old videos**.
 
 How it works: the free PeerJS server (0.peerjs.com) only introduces the two devices. The video then goes device to device over an encrypted WebRTC connection and is never stored online. Being on the same Wi‑Fi, or the iPad on the iPhone's hotspot, is the most reliable setup.

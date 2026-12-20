@@ -92,6 +92,8 @@ window.BoothLink = (() => {
             api.sent && api.sent(v.id);
           }
           if (conn && conn.open) status('linked', 'Connected to the iPad ✓' + (todo.length ? ' · all videos sent' : ''));
+          // Tell the iPad which videos are online, so its QR codes download from there.
+          if (api.clouds) for (const x of await api.clouds()) cloud(x);
         } while (again);
       } catch (e) {
         status('away', 'Send interrupted, retrying…');
@@ -99,10 +101,11 @@ window.BoothLink = (() => {
       } finally { busy = false; }
     }
     function event(ev) { if (conn && conn.open) conn.send(JSON.stringify({ t: 'event', ...ev })); }
+    function cloud(x) { if (conn && conn.open) conn.send(JSON.stringify({ t: 'cloud', id: String(x.id), c: x.c, p: x.p, n: x.n })); }
 
     start();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (!peer || peer.destroyed || peer.disconnected)) start(); });
-    return { sync, event, linked: () => !!(conn && conn.open) };
+    return { sync, event, cloud, linked: () => !!(conn && conn.open) };
   }
 
   /* ---------------- iPad side ---------------- */
@@ -138,6 +141,7 @@ window.BoothLink = (() => {
           const okExtra = m.t === 'extra' && /^(t|p\d{1,2})$/.test(m.k || '');
           if ((m.t === 'file' || okExtra) && /^\d{1,20}$/.test(m.id) && m.size > 0 && m.size < 500e6) { cur = m; parts = []; got = 0; }
           if (m.t === 'event') api.event && api.event(m);
+          if (m.t === 'cloud' && /^\d{1,20}$/.test(m.id) && /^[\w-]{1,80}$/.test(m.c || '') && /^[\w\/.-]{1,250}$/.test(m.p || '') && m.n >= 0 && m.n <= 40) api.cloud && api.cloud(m);
           return;
         }
         if (!cur) return;

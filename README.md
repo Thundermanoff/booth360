@@ -19,14 +19,14 @@ No build step: plain HTML/CSS/JS, served from any static host (e.g. GitHub Pages
 
 ## QR code & email sharing setup (one time, free accounts)
 
-Each recording uploads by itself to **Cloudinary** (video storage). The QR code and the email link both open a download page for that video (`v.html`). Emails go through **EmailJS**. If the Wi-Fi drops, uploads and emails wait on the phone and retry.
+Each recording and its photos upload by themselves to **Cloudinary** (video storage). The iPad station's QR code, the phone's QR code and the email link all open the download page (`get.html`), which downloads from Cloudinary, so it works on any guest phone, cellular included, even with the iPad off. Until the upload is done, the iPad's QR code gets the video straight from the iPad instead. Emails go through **EmailJS**. If the Wi-Fi drops, uploads and emails wait on the phone and retry.
 
 ### 1. Cloudinary (video storage)
 1. Sign up at cloudinary.com (free plan).
 2. On the dashboard, copy your **Cloud name**.
 3. Settings (gear) → **Upload** → **Upload presets** → **Add upload preset**:
    - Signing mode: **Unsigned**
-   - Folder: leave **empty**. The app files each video into a folder per event, e.g. `booth360/2026-12-19_0802_breakfast`.
+   - Folder: leave **empty**. The app files each video into a folder per event, e.g. `booth360/2026-12-19_0802_breakfast`. (A folder here would stop the photos from being found next to their video.)
    - Save, and copy the **preset name**.
 4. So the iPad can list **all** past events (not only the ones it saw live): Settings → **Security** → *Restricted media types* → untick **Resource list** → Save.
 

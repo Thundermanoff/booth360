@@ -56,9 +56,15 @@
   // The video comes straight from that iPad; it is never stored online.
   const $ = (s) => document.getElementById(s);
   // ?v=<id>.<key> (new codes) or #<id>.<key> (older codes). Some phone scanners drop the # part.
-  const [id, key] = (new URLSearchParams(location.search).get('v') || location.hash.slice(1)).split('.');
+  const q = new URLSearchParams(location.search);
+  const [id, key] = (q.get('v') || location.hash.slice(1)).split('.');
+  // Online copy (Cloudinary): c = account, p = video id, n = number of photos.
+  const cloud = /^[\w-]{1,80}$/.test(q.get('c') || '') && /^[\w\/.-]{1,250}$/.test(q.get('p') || '')
+    ? { c: q.get('c'), p: q.get('p'), n: Math.min(40, Math.max(0, parseInt(q.get('n'), 10) || 0)) } : null;
   const android = /Android/i.test(navigator.userAgent);
-  const ok = /^\d{1,20}$/.test(id || '') && /^[a-z0-9]{8,32}$/.test(key || '');
+  const direct = /^\d{1,20}$/.test(id || '') && /^[a-z0-9]{8,32}$/.test(key || '');
+  const ok = direct || !!cloud;
+  const name = 'booth360-' + (direct ? id : (cloud ? cloud.p.split('/').pop() : 'video'));
   const errors = {
     'station-closed': 'The booth’s iPad isn’t reachable right now. Please make sure you scanned the code at the booth, then try again.',
     'not-found': 'This video isn’t on the booth’s iPad anymore, or the code was incomplete.',
@@ -85,14 +91,44 @@
     $('err').append(text); if (detail) { const s = document.createElement('small'); s.style.cssText = 'display:block;opacity:.6;margin-top:8px'; s.textContent = '(' + detail + ')'; $('err').append(s); }
     const c = chromeLink(); if (c) $('err').insertAdjacentHTML('beforeend', c);
   }
-  async function load() {
-    if (!window.RTCPeerConnection) { showErr('This browser can’t receive the video. Please open the link in Chrome or Safari.', 'no WebRTC'); return; }
-    $('err').hidden = true; $('retry').hidden = true; $('loading').hidden = false; $('bar').style.width = '0';
-    $('msg').textContent = 'Getting your video from the booth…';
+  const progress = (f) => { $('bar').style.width = Math.round(f * 100) + '%'; $('msg').textContent = 'Downloading… ' + Math.round(f * 100) + '%'; };
+  // Download with progress; give up if nothing arrives for 20 s.
+  async function fetchBlob(url, onp) {
+    const ac = new AbortController(); let t = setTimeout(() => ac.abort(), 20000);
     try {
-      const got = await BoothLink.guest(id, key, (f) => { $('bar').style.width = Math.round(f * 100) + '%'; $('msg').textContent = 'Downloading… ' + Math.round(f * 100) + '%'; });
-      file = new File([got.video], 'booth360-' + id + '.mp4', { type: got.video.type || 'video/mp4' });
-      photoFiles = got.photos.map((b, i) => new File([b], 'booth360-' + id + '-' + String(i + 1).padStart(2, '0') + '.jpg', { type: 'image/jpeg' }));
+      const r = await fetch(url, { signal: ac.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const total = Number(r.headers.get('content-length')) || 0;
+      if (!r.body || !total || !onp) { const b = await r.blob(); return b; }
+      const rd = r.body.getReader(), parts = []; let got = 0;
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        parts.push(value); got += value.length; onp(got / total);
+        clearTimeout(t); t = setTimeout(() => ac.abort(), 20000);
+      }
+      return new Blob(parts, { type: r.headers.get('content-type') || '' });
+    } finally { clearTimeout(t); }
+  }
+  async function fromCloud() {
+    const base = 'https://res.cloudinary.com/' + cloud.c;
+    const video = await fetchBlob(base + '/video/upload/' + cloud.p + '.mp4', progress);
+    if (!video.size) throw new Error('empty');
+    const photos = (await Promise.all(Array.from({ length: cloud.n }, (_, i) =>
+      fetchBlob(base + '/image/upload/' + cloud.p + '_p' + i + '.jpg').catch(() => null)))).filter(Boolean);
+    return { video: new Blob([video], { type: 'video/mp4' }), photos };
+  }
+  async function load() {
+    $('err').hidden = true; $('retry').hidden = true; $('loading').hidden = false; $('bar').style.width = '0';
+    $('msg').textContent = 'Getting your video…';
+    let got = null, why = '';
+    if (cloud) try { got = await fromCloud(); } catch (e) { why = e.message; console.warn('online copy', e); }
+    if (!got && !direct) { showErr(errors.network, 'online: ' + why); $('retry').hidden = false; return; }
+    if (!got && !window.RTCPeerConnection) { showErr('This browser can’t receive the video. Please open the link in Chrome or Safari.', 'no WebRTC'); return; }
+    if (!got) $('msg').textContent = 'Getting your video from the booth…';
+    try {
+      if (!got) got = await BoothLink.guest(id, key, progress);
+      file = new File([got.video], name + '.mp4', { type: got.video.type || 'video/mp4' });
+      photoFiles = got.photos.map((b, i) => new File([b], name + '-' + String(i + 1).padStart(2, '0') + '.jpg', { type: 'image/jpeg' }));
       const box = $('photos'); box.textContent = '';
       photoFiles.forEach((f) => { const img = document.createElement('img'); img.alt = 'Photo'; img.src = URL.createObjectURL(f); img.onclick = () => share([f]); box.appendChild(img); });
       $('photoBox').hidden = !photoFiles.length;

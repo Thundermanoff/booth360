@@ -104,7 +104,18 @@
   }
 
   // The QR code opens get.html on the guest's phone, which downloads this one video from this iPad.
-  const guestUrl = (v) => { const u = new URL('get.html', location.href); u.hash = ''; u.search = '?v=' + v.id.replace('local-', '') + '.' + v.k; return u.href; };
+  // Once the phone has put the video online, the code downloads it from there (works on any network);
+  // otherwise, or if that fails, straight from this iPad.
+  const guestUrl = (v) => {
+    const u = new URL('get.html', location.href); u.hash = '';
+    const q = new URLSearchParams(); if (v.cc) { q.set('c', v.cc); q.set('p', v.cp); q.set('n', v.cn || 0); }
+    q.set('v', v.id.replace('local-', '') + '.' + v.k); u.search = '?' + q.toString(); return u.href;
+  };
+  function onCloud(m) {
+    const v = videos.get('local-' + m.id); if (!v || (v.cc === m.c && v.cp === m.p && v.cn === Number(m.n))) return;
+    v.cc = m.c; v.cp = m.p; v.cn = Number(m.n); save();
+    if (current === v) drawQR($('#qr'), guestUrl(v));
+  }
   function drawQR(canvas, text) {
     const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
     const n = qr.getModuleCount(), quiet = 4, cells = n + quiet * 2, px = Math.max(6, Math.floor(720 / cells));
@@ -230,7 +241,7 @@
   // --- the link to the booth phone ---
   const setConn = (st, text) => { $('#conn').className = st === 'linked' || st === 'ready' ? 'live' : st === 'away' ? 'down' : ''; $('#conn').textContent = text; };
   BoothLink.station({
-    ids: haveIds, video: onVideo, extra: onExtra, guestBlob, event: onEvent, status: setConn,
+    ids: haveIds, video: onVideo, extra: onExtra, guestBlob, event: onEvent, cloud: onCloud, status: setConn,
     progress: (f) => { $('#conn').className = 'live'; $('#conn').textContent = 'Receiving video… ' + Math.round(f * 100) + '%'; },
   });
 

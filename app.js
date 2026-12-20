@@ -605,14 +605,17 @@ const emailReady = () => !!(settings.ejsService && settings.ejsTemplate && setti
 const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const tagify = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 
+// Guest download page for an uploaded video (and its photos).
 function shareUrl(v) {
-  const u = new URL('v.html', location.href);
-  u.search = '';
+  const u = new URL('get.html', location.href);
+  u.search = ''; u.hash = '';
   u.searchParams.set('c', v.cloud);
-  u.searchParams.set('id', v.publicId);
-  if (v.event) u.searchParams.set('e', v.event);
+  u.searchParams.set('p', v.publicId);
+  u.searchParams.set('n', v.cloudPhotos || 0);
   return u.href;
 }
+const cloudInfo = (v) => ({ id: v.id, c: v.cloud, p: v.publicId, n: v.cloudPhotos || 0 });
+const photosLeft = (v) => v.publicId && (v.photos || []).length && (v.cloudPhotos || 0) < v.photos.length && (v.photoTries || 0) < MAX_TRIES;
 function badgeText(v) {
   if (v.publicId) return '☁︎ online';
   if (!uploadReady()) return v.stationSent ? '✓ on iPad' : '… not on iPad yet';
@@ -630,7 +633,9 @@ async function processQueue() {
     for (const v of vids) {
       if (s.phase === 'recording') break; // keep the phone's full power for recording
       if (!v.publicId && uploadReady() && (v.tries || 0) < MAX_TRIES) await uploadVideo(v);
-      const fresh = await videoGet(v.id);
+      let fresh = await videoGet(v.id);
+      if (fresh && photosLeft(fresh)) { await uploadPhotos(fresh); fresh = await videoGet(v.id); }
+      if (fresh && fresh.publicId && fresh.publicId !== v.publicId || fresh && fresh.cloudPhotos !== v.cloudPhotos) { link.cloud(cloudInfo(fresh)); refreshCount && refreshCount(); }
       if (fresh && fresh.publicId && emailReady() && (fresh.emails || []).some((e) => !e.sent && (e.tries || 0) < MAX_TRIES)) {
         await sendEmails(fresh);
       }
@@ -667,6 +672,31 @@ async function uploadVideo(v) {
   await patchVideo(v.id, (r) => { Object.assign(r, result); if (result.upload === 'error') r.tries = (r.tries || 0) + 1; });
 }
 
+// The photos go next to the video online: <video id>_p0, _p1, ... (so one short link finds them all).
+async function uploadPhotos(v) {
+  let done = v.cloudPhotos || 0;
+  for (; done < v.photos.length; done++) {
+    if (s.phase === 'recording') break;
+    const want = v.publicId + '_p' + done;
+    const fd = new FormData();
+    fd.append('file', v.photos[done], `booth360-${v.id}-${done + 1}.jpg`);
+    fd.append('upload_preset', settings.uploadPreset);
+    fd.append('public_id', want);
+    fd.append('tags', 'booth360,photo');
+    try {
+      const r = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(settings.cloudName)}/image/upload`, { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.public_id) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
+      // If the upload preset adds its own folder, the photos can't be found next to the video: stop with a clear error.
+      if (j.public_id !== want) throw new Error('the upload preset renames files (turn off its folder / unique filename options)');
+    } catch (e) {
+      await patchVideo(v.id, (r) => { r.cloudPhotos = done; r.photoTries = (r.photoTries || 0) + 1; r.photoError = e.message; });
+      return;
+    }
+    await patchVideo(v.id, (r) => { r.cloudPhotos = done + 1; r.photoError = ''; });
+  }
+}
+
 async function sendEmails(v) {
   const url = shareUrl(v);
   for (const e of v.emails.filter((x) => !x.sent && (x.tries || 0) < MAX_TRIES)) {
@@ -697,6 +727,7 @@ const link = BoothLink.phone({
   list: async () => (await videosAll()).sort((a, b) => a.id - b.id)
     .map((v) => ({ id: v.id, blob: v.blob, thumb: v.thumb, photos: v.photos || [], meta: { e: v.event || '', at: v.id, ev: v.eventId || '', es: v.eventStarted || 0 } })),
   sent: (id) => patchVideo(id, (r) => { r.stationSent = true; }),
+  clouds: async () => (await videosAll()).filter((v) => v.publicId && v.cloud).map(cloudInfo),
   paused: () => s.phase === 'recording',
   status: (st, text) => {
     const el = $('#linkStatus'); if (el) { el.textContent = text; el.className = 'linkstatus ' + st; }

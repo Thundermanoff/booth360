@@ -54,6 +54,8 @@ The iPad keeps a copy of every video the booth phone records, old ones included,
 
 Every recording: the spin at normal speed, then the same spin replayed at half speed, in one video (⚙︎ → Slow-motion replay can turn this off). The phone also takes **20 photos** spread over the spin, with the frame on top. The iPad shows each video as a still (its 5th frame) and plays it when tapped.
 
+Stabilizer (⚙︎ → Stabilizer, Normal by default): the gyroscope measures the shake and each frame is moved back by it, with a small zoom to keep the edges filled. The steady turn of the arm is kept. It calibrates itself on each phone (camera delay, direction, strength) while the arm moves, so the first spins after installing are less steady than later ones. Strong zooms in more.
+
 Guest download: the iPad shows a QR code for the video on screen. Each video has its own QR code with a secret key, so it opens only that video. The guest gets the video and the 20 photos (Save video / Save all photos). Their phone downloads them straight from the iPad (nothing is stored online), so the station must be open while guests scan. **Delete** removes a video from the iPad, and the phone won't send it again.
 
 Folders: each event (name + date and time) has its own folder under **All events**. Videos recorded without an event name are in **Old videos**.

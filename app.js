@@ -7,7 +7,7 @@ const W = 1080, H = 1920, FPS = 30;
 const $ = (s) => document.querySelector(s);
 const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 
-const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', slowmo: 'half',
+const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', slowmo: 'half', stab: 'normal',
   frameFit: 'stretch', frameOpacity: 100,
   eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', 
   eventId: '', eventStarted: 0 };
@@ -122,14 +122,19 @@ function drawFrameImage(ctx) {
   ctx.globalAlpha = 1;
 }
 // Camera (or the slow-motion replay of the raw camera) + frame image, into a 1080x1920 canvas.
-function drawScene(ctx, src, overlay = true) {
+function drawScene(ctx, src, overlay = true, tf = null) {
   const vw = src.videoWidth, vh = src.videoHeight;
   if (vw && vh) {
     const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc; // cover
     const mirror = settings.camera === 'user' && src !== s.finalSrc;
-    if (mirror) { ctx.save(); ctx.translate(W, 0); ctx.scale(-1, 1); }
+    ctx.save();
+    if (tf) { // stabilizer: undo the shake, zoomed in so the edges stay filled
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+      ctx.translate(W / 2 + tf.dx, H / 2 + tf.dy); ctx.rotate(tf.rot); ctx.scale(tf.zoom, tf.zoom); ctx.translate(-W / 2, -H / 2);
+    }
+    if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
     ctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    if (mirror) ctx.restore();
+    ctx.restore();
   } else {
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   }
@@ -144,11 +149,13 @@ function render() {
   const rv = s.replay;
   if (rv === 'pending') { /* hold the last frame while the replay loads */ }
   else if (rv) {
-    drawScene(ctx, rv);
+    drawScene(ctx, rv, true, stabAtRec(rv.currentTime));
     // Photos: SNAPS stills spread evenly over the spin, taken from the replay (with the frame on top).
     while (s.snapAt < SNAPS && rv.currentTime >= s.snapTimes[s.snapAt]) { s.snapAt++; s.snaps.push(jpeg(stage)); }
   } else {
-    drawScene(ctx, cam);
+    const tf = stabAt(performance.now() - GYRO_LAG_MS);
+    drawScene(ctx, cam, true, tf);
+    if (s.phase === 'recording' && !s.replay && s.stabLog) s.stabLog.push([(performance.now() - s.recStart) / 1000, tf]);
     if (s.phase === 'recording' && ++s.frameNo === THUMB_FRAME) s.thumbP = jpeg(smallCopy(0.5), 0.8);
   }
   requestAnimationFrame(render);
@@ -182,6 +189,121 @@ function onMotion(e) {
   const r = e.rotationRate; if (!r) return;
   const mag = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0); // deg/s on any axis
   s.rate = s.rate * 0.7 + mag * 0.3;
+  stabMotion(r, performance.now());
+}
+
+/* ---------- stabilizer (gyroscope based) ----------
+ * The gyroscope measures how the phone turns. The steady turn of the arm is kept; the fast
+ * wobble on top of it (the shake) is measured as a small angle on each axis, and every camera
+ * frame is shifted/rotated back by that angle. The picture is zoomed in a little to leave room. */
+const STAB = { normal: { zoom: 1.12, maxDeg: 3 }, strong: { zoom: 1.25, maxDeg: 6 } };
+const F_PX = 1400;        // iPhone main camera focal length, in pixels of this 1080x1920 picture
+let GYRO_LAG_MS = Number(localStorage.getItem('booth360.gyroLag')) || 40; // a camera frame reaches the page about this much after it was taken
+const SHAKE_TAU = 0.35;   // seconds: turning that changes faster than this counts as shake
+const stab = { lp: [0, 0, 0], j: [0, 0, 0], ang: [0, 0, 0], last: 0, hist: [],
+  kx: Number(localStorage.getItem('booth360.stab.kx')) || 1, ky: Number(localStorage.getItem('booth360.stab.ky')) || 1 };
+function stabMotion(r, t) {
+  const dt = stab.last ? Math.min(0.1, (t - stab.last) / 1000) : 0; stab.last = t;
+  if (!dt) return;
+  const rates = [r.alpha || 0, r.beta || 0, r.gamma || 0]; // deg/s around the screen axis, left-right axis, up-down axis
+  const k = 1 - Math.exp(-dt / SHAKE_TAU), leak = Math.exp(-dt / (2 * SHAKE_TAU));
+  for (let i = 0; i < 3; i++) {
+    stab.lp[i] += (rates[i] - stab.lp[i]) * k;                  // the steady part of the turn
+    stab.j[i] = (stab.j[i] + (rates[i] - stab.lp[i]) * dt) * leak; // the shake, as an angle that settles back to 0
+    stab.ang[i] += rates[i] * dt;                                   // the full turn, for self-calibration
+  }
+  stab.hist.push([t, stab.j[0], stab.j[1], stab.j[2], stab.ang[1], stab.ang[2]]);
+  if (stab.hist.length > 400) stab.hist.shift();
+}
+// How to move the camera picture taken at time t (performance.now()) to cancel the shake.
+function histAt(t) {
+  for (let i = stab.hist.length - 1; i >= 0; i--) if (stab.hist[i][0] <= t) return stab.hist[i];
+  return stab.hist[0] || [0, 0, 0, 0, 0, 0];
+}
+function stabAt(t) {
+  const cfg = STAB[settings.stab];
+  if (!cfg) return null;
+  const h = histAt(t);
+  const rad = (d) => Math.max(-cfg.maxDeg, Math.min(cfg.maxDeg, d)) * Math.PI / 180;
+  const sgn = settings.camera === 'user' ? 1 : -1, f = F_PX * cfg.zoom;
+  const mx = (cfg.zoom - 1) * W / 2, my = (cfg.zoom - 1) * H / 2;
+  return { zoom: cfg.zoom, rot: -rad(h[1]),
+    dx: Math.max(-mx, Math.min(mx, stab.kx * sgn * f * Math.tan(rad(h[3])))),
+    dy: Math.max(-my, Math.min(my, stab.ky * sgn * f * Math.tan(rad(h[2])))) };
+}
+
+/* Self-calibration: every phone's camera reaches the page with a different delay, and a wrong
+ * delay makes the shake worse instead of better. So the app watches how the picture really moves
+ * (a tiny grey copy of each camera frame, compared with the one before) and finds the delay,
+ * direction and strength that best match the gyroscope. It keeps adjusting while the arm moves. */
+const cal = { c: null, x: null, prev: null, samples: [], lastFit: 0 };
+const CW = 64, CH = 112, SR = 6; // grey copy size and search range, in its pixels
+function calFrame(now) {
+  if (!cal.c) { cal.c = document.createElement('canvas'); cal.c.width = CW; cal.c.height = CH; cal.x = cal.c.getContext('2d', { willReadFrequently: true }); }
+  const vw = cam.videoWidth, vh = cam.videoHeight; if (!vw) return;
+  const sc = Math.max(CW / vw, CH / vh), dw = vw * sc, dh = vh * sc;
+  cal.x.save(); if (settings.camera === 'user') { cal.x.translate(CW, 0); cal.x.scale(-1, 1); }
+  cal.x.drawImage(cam, (CW - dw) / 2, (CH - dh) / 2, dw, dh); cal.x.restore();
+  const d = cal.x.getImageData(0, 0, CW, CH).data, g = new Float32Array(CW * CH);
+  for (let i = 0; i < g.length; i++) g[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+  const p = cal.prev; cal.prev = { g, t: now };
+  if (!p || now - p.t > 120) return;
+  // Best match of the previous frame within ±SR pixels (sum of absolute differences, every 2nd pixel).
+  let best = Infinity, bx = 0, by = 0; const sad = new Float32Array((2 * SR + 1) ** 2);
+  for (let oy = -SR; oy <= SR; oy++) for (let ox = -SR; ox <= SR; ox++) {
+    let sum = 0;
+    for (let y = SR + 4; y < CH - SR - 4; y += 2) { const r = y * CW, r2 = (y - oy) * CW - ox; for (let x = SR + 4; x < CW - SR - 4; x += 2) sum += Math.abs(g[r + x] - p.g[r2 + x]); }
+    sad[(oy + SR) * (2 * SR + 1) + ox + SR] = sum;
+    if (sum < best) { best = sum; bx = ox; by = oy; }
+  }
+  if (Math.abs(bx) === SR || Math.abs(by) === SR) return; // moved too far to measure
+  const at = (ox, oy) => sad[(oy + SR) * (2 * SR + 1) + ox + SR];
+  const sub = (a, b, c) => { const den = a - 2 * b + c; return den > 0 ? 0.5 * (a - c) / den : 0; };
+  const fx = bx + sub(at(bx - 1, by), best, at(bx + 1, by)), fy = by + sub(at(bx, by - 1), best, at(bx, by + 1));
+  const toPx = Math.max(W / vw, H / vh) / sc; // grey-copy pixels -> 1080x1920 pixels
+  cal.samples.push({ t0: p.t, t1: now, dx: fx * toPx, dy: fy * toPx });
+  if (cal.samples.length > 150) cal.samples.shift();
+  if (now - cal.lastFit > 2000) { cal.lastFit = now; calFit(); }
+}
+function calFit() {
+  const S = cal.samples; if (S.length < 40) return;
+  const sgn = settings.camera === 'user' ? 1 : -1, D = Math.PI / 180;
+  let mvar = 0; for (const e of S) mvar += e.dx * e.dx + e.dy * e.dy;
+  if (mvar / S.length < 0.5) return; // picture too still to learn from
+  let bestLag = GYRO_LAG_MS, bestErr = Infinity, bestK = null;
+  for (let lag = 0; lag <= 150; lag += 10) {
+    let mpx = 0, ppx = 0, mpy = 0, ppy = 0; const pr = [];
+    for (const e of S) {
+      const a = histAt(e.t0 - lag), b = histAt(e.t1 - lag);
+      // Picture motion the gyroscope predicts between the two frames (opposite of the correction).
+      const px = -sgn * F_PX * (b[5] - a[5]) * D, py = -sgn * F_PX * (b[4] - a[4]) * D;
+      pr.push([px, py]); mpx += e.dx * px; ppx += px * px; mpy += e.dy * py; ppy += py * py;
+    }
+    const kx = ppx ? mpx / ppx : 1, ky = ppy ? mpy / ppy : 1;
+    let err = 0; S.forEach((e, i) => { err += (e.dx - kx * pr[i][0]) ** 2 + (e.dy - ky * pr[i][1]) ** 2; });
+    if (err < bestErr) { bestErr = err; bestLag = lag; bestK = [kx, ky]; }
+  }
+  // Only trust a clear match, and move towards it gently.
+  if (!bestK || bestErr > 0.6 * mvar) return;
+  const clampK = (k) => Math.sign(k || 1) * Math.min(1.6, Math.max(0.5, Math.abs(k)));
+  GYRO_LAG_MS = Math.round(GYRO_LAG_MS * 0.5 + bestLag * 0.5);
+  stab.kx = stab.kx * 0.5 + clampK(bestK[0]) * 0.5; stab.ky = stab.ky * 0.5 + clampK(bestK[1]) * 0.5;
+  localStorage.setItem('booth360.gyroLag', GYRO_LAG_MS);
+  localStorage.setItem('booth360.stab.kx', stab.kx.toFixed(3)); localStorage.setItem('booth360.stab.ky', stab.ky.toFixed(3));
+}
+function calLoop() {
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    let n = 0;
+    const cb = (now) => { if (settings.stab !== 'off') { try { calFrame(performance.now()); } catch (e) { console.warn('calibration', e); } } cam.requestVideoFrameCallback(cb); };
+    cam.requestVideoFrameCallback(cb);
+  }
+}
+// The same correction for the replay: looked up by time since the recording started.
+function stabAtRec(sec) {
+  const log = s.stabLog || [];
+  let best = null;
+  for (const e of log) { if (e[0] > sec) break; best = e[1]; }
+  return best;
 }
 // Exposed so the app can be tested without a real gyroscope.
 window.__booth = { setRate: (v) => { s.rate = v; }, state: s };
@@ -221,7 +343,7 @@ function startRecording(manual) {
   s.recorder.onstop = finishRecording;
   s.recorder.start(1000);
   // A second recorder keeps the plain camera, for the slow-motion replay and the photos.
-  s.raw = null; s.rawChunks = []; s.frameNo = 0; s.thumbP = null; s.snaps = []; s.snapAt = 0; s.replay = null;
+  s.raw = null; s.rawChunks = []; s.stabLog = []; s.frameNo = 0; s.thumbP = null; s.snaps = []; s.snapAt = 0; s.replay = null;
   try {
     const camTrack = s.stream && s.stream.getVideoTracks()[0];
     if (camTrack) {
@@ -277,7 +399,7 @@ async function photosFromVideo(blob, dur, overlay) {
     await new Promise((res) => {
       const t = setTimeout(res, (dur / 2 + 6) * 1000);
       const loop = () => {
-        while (out.length < SNAPS && rv.currentTime >= times[out.length]) { drawScene(cx, rv, overlay); out.push(jpeg(c)); }
+        while (out.length < SNAPS && rv.currentTime >= times[out.length]) { drawScene(cx, rv, overlay, overlay ? stabAtRec(rv.currentTime) : null); out.push(jpeg(c)); }
         if (rv.ended || out.length >= SNAPS) { clearTimeout(t); res(); } else requestAnimationFrame(loop);
       };
       rv.onended = () => { clearTimeout(t); res(); };
@@ -646,6 +768,7 @@ function bindSettings() {
   bind('#setMax', 'max', Number, { id: '#vMax', fmt: (v) => v + ' s' });
   bind('#setAfter', 'after');
   bind('#setSlowmo', 'slowmo');
+  bind('#setStab', 'stab');
   bind('#frameFit', 'frameFit');
   bind('#frameOpacity', 'frameOpacity', Number);
   ['cloudName', 'uploadPreset', 'ejsService', 'ejsTemplate', 'ejsKey'].forEach((k) => bind('#set_' + k, k, (x) => x.trim()));
@@ -709,6 +832,7 @@ $('#pvNext').onclick = closePreview;
   try { await loadFrameBlob(await kvGet('frame')); } catch (_) {}
   refreshCount();
   requestAnimationFrame(render);
+  calLoop();
   setInterval(tick, 100);
   setInterval(processQueue, 20_000);
   window.addEventListener('online', processQueue);

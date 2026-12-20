@@ -9,7 +9,7 @@ const cam = $('#cam'), stage = $('#stage'), ctx = stage.getContext('2d');
 ctx.imageSmoothingQuality = 'high';
 const VIDEO_BPS = 16_000_000; // about what the iPhone Camera app uses for 1080p
 
-const DEFAULTS = { camera: 'environment', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', stab: 'normal', photoGap: 1,
+const DEFAULTS = { camera: 'environment', lens: 'wide', audio: true, start: 30, stop: 15, mode: 'spin', max: 20, after: 'rearm', stab: 'normal', photoGap: 1,
   frameFit: 'stretch', frameOpacity: 100,
   eventName: '', cloudName: '', uploadPreset: '', ejsService: '', ejsTemplate: '', ejsKey: '', 
   eventId: '', eventStarted: 0 };
@@ -107,8 +107,10 @@ async function startCamera() {
     video: { facingMode: settings.camera, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: FPS } },
     audio: { echoCancellation: false, noiseSuppression: false },
   });
-  const v = stream.getVideoTracks()[0], a = stream.getAudioTracks()[0];
+  let v = stream.getVideoTracks()[0]; const a = stream.getAudioTracks()[0];
   if (!v || !a) { stream.getTracks().forEach((t) => t.stop()); throw Object.assign(new Error(!v ? 'no camera' : 'no microphone'), { name: 'NotFoundError' }); }
+  if (settings.camera === 'environment' && settings.lens === 'ultra') v = await useUltraWide(stream, v);
+  s.lensUltra = /ultra/i.test(v.label || '');
   await bestResolution(v);
   s.stream = stream;
   s.audioTrack = a;
@@ -116,6 +118,19 @@ async function startCamera() {
   [v, a].forEach((t) => t.addEventListener('ended', () => { if (s.stream === stream) needRestart(); }));
   cam.srcObject = stream;
   await cam.play().catch(() => {});
+}
+// Ultra-wide (0.5x): iPhones list it as its own camera ("Back Ultra Wide Camera"). Swap it in when asked.
+async function useUltraWide(stream, v) {
+  if (/ultra/i.test(v.label || '')) return v;
+  const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const uw = devs.find((d) => d.kind === 'videoinput' && /ultra/i.test(d.label));
+  if (!uw) { toast('This phone has no ultra-wide lens Safari can use, so the normal lens is on.', 5000); return v; }
+  try {
+    const s2 = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: uw.deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: FPS } } });
+    const nv = s2.getVideoTracks()[0];
+    stream.removeTrack(v); v.stop(); stream.addTrack(nv);
+    return nv;
+  } catch (e) { toast('Could not turn on the ultra-wide lens (' + (e.name || e.message) + '), so the normal lens is on.', 5000); return v; }
 }
 // An upright iPhone may read "1920 wide, 1080 high" the wrong way round and fall back to a smaller
 // picture. Try both ways round and keep whichever gives the most pixels (full HD or better).
@@ -141,7 +156,7 @@ function showCamInfo(track) {
   const st = track.getSettings(), w = st.width || cam.videoWidth, h = st.height || cam.videoHeight;
   const long = Math.max(w || 0, h || 0);
   const el = $('#camInfo');
-  if (el) el.textContent = `Camera picture: ${w}×${h}${st.frameRate ? ' at ' + Math.round(st.frameRate) + ' fps' : ''} · saved as 1080×1920 at ${VIDEO_BPS / 1e6} Mbps`
+  if (el) el.textContent = `${settings.camera === 'user' ? 'Front camera' : s.lensUltra ? 'Ultra-wide lens (0.5×)' : 'Wide lens (1×)'}: ${w}×${h}${st.frameRate ? ' at ' + Math.round(st.frameRate) + ' fps' : ''} · saved as 1080×1920 at ${VIDEO_BPS / 1e6} Mbps`
     + (long && long < 1920 ? ' ⚠︎ the camera is giving less than full HD, so videos will be softer' : '');
 }
 function cameraHelp(e) {
@@ -284,7 +299,7 @@ function onMotion(e) {
  * wobble on top of it (the shake) is measured as a small angle on each axis, and every camera
  * frame is shifted/rotated back by that angle. The picture is zoomed in a little to leave room. */
 const STAB = { normal: { zoom: 1.12, maxDeg: 3 }, strong: { zoom: 1.25, maxDeg: 6 } };
-const F_PX = 1400;        // iPhone main camera focal length, in pixels of this 1080x1920 picture
+const fpx = () => s.lensUltra ? 700 : 1400; // focal length in pixels of this 1080x1920 picture (ultra-wide is half the main lens)
 let GYRO_LAG_MS = Number(localStorage.getItem('booth360.gyroLag')) || 40; // a camera frame reaches the page about this much after it was taken
 const SHAKE_TAU = 0.35;   // seconds: turning that changes faster than this counts as shake
 const stab = { lp: [0, 0, 0], j: [0, 0, 0], ang: [0, 0, 0], last: 0, hist: [],
@@ -312,7 +327,7 @@ function stabAt(t) {
   if (!cfg) return null;
   const h = histAt(t);
   const rad = (d) => Math.max(-cfg.maxDeg, Math.min(cfg.maxDeg, d)) * Math.PI / 180;
-  const sgn = settings.camera === 'user' ? 1 : -1, f = F_PX * cfg.zoom;
+  const sgn = settings.camera === 'user' ? 1 : -1, f = fpx() * cfg.zoom;
   const mx = (cfg.zoom - 1) * W / 2, my = (cfg.zoom - 1) * H / 2;
   return { zoom: cfg.zoom, rot: -rad(h[1]),
     dx: Math.max(-mx, Math.min(mx, stab.kx * sgn * f * Math.tan(rad(h[3])))),
@@ -363,7 +378,7 @@ function calFit() {
     for (const e of S) {
       const a = histAt(e.t0 - lag), b = histAt(e.t1 - lag);
       // Picture motion the gyroscope predicts between the two frames (opposite of the correction).
-      const px = -sgn * F_PX * (b[5] - a[5]) * D, py = -sgn * F_PX * (b[4] - a[4]) * D;
+      const px = -sgn * fpx() * (b[5] - a[5]) * D, py = -sgn * fpx() * (b[4] - a[4]) * D;
       pr.push([px, py]); mpx += e.dx * px; ppx += px * px; mpy += e.dy * py; ppy += py * py;
     }
     const kx = ppx ? mpx / ppx : 1, ky = ppy ? mpy / ppy : 1;
@@ -784,6 +799,8 @@ function bindSettings() {
     el.addEventListener('input', () => { settings[key] = parse(el.value); saveSettings(); show(); onSettingChange(key); });
   };
   bind('#setCamera', 'camera');
+  bind('#setLens', 'lens');
+  $('#lensRow').hidden = settings.camera === 'user';
   bind('#setStart', 'start', Number, { id: '#vStart', fmt: (v) => v + '°/s' });
   bind('#setStop', 'stop', Number, { id: '#vStop', fmt: (v) => v + '°/s' });
   bind('#setMode', 'mode');
@@ -804,7 +821,8 @@ function bindSettings() {
   showEvent();
 }
 async function onSettingChange(key) {
-  if (key === 'camera' && s.stream && s.phase !== 'recording') {
+  if (key === 'camera' || key === 'lens') $('#lensRow').hidden = settings.camera === 'user';
+  if ((key === 'camera' || key === 'lens') && s.stream && s.phase !== 'recording') {
     try { await startCamera(); } catch (e) { toast(cameraHelp(e), 8000); }
   }
   if (key === 'frameFit') loadFrameBlob(await kvGet('frame'));
